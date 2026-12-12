@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gemini Code Execution Playground (BYOK)</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.9.0/styles/github-dark.min.css">
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/highlight.js@11.9.0/lib/highlight.min.js"></script>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --line:#2a2f3a;
+    --text:#e6e8ee; --muted:#9aa3b2; --accent:#7aa2ff; --ok:#4ade80; --err:#f87171; --warn:#fbbf24;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+    font-family:"Noto Sans TC",system-ui,-apple-system,"Segoe UI",sans-serif;font-size:15px}
+  button,input,select,textarea{font:inherit;color:inherit}
+  .app{display:grid;grid-template-columns:320px 1fr;height:100vh}
+  aside{background:var(--panel);border-right:1px solid var(--line);padding:16px;overflow:auto;display:flex;flex-direction:column;gap:14px}
+  h1{font-size:17px;margin:0}
+  h1 small{display:block;color:var(--muted);font-weight:400;font-size:12px;margin-top:4px}
+  label{font-size:12px;color:var(--muted);display:block;margin-bottom:4px}
+  input[type=text],input[type=password],input[type=number],select,textarea{
+    width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;outline:none}
+  input:focus,select:focus,textarea:focus{border-color:var(--accent)}
+  .row{display:flex;gap:6px;align-items:center}
+  .row>*{flex:1}
+  .btn{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer;white-space:nowrap}
+  .btn:hover{border-color:var(--accent)}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#0b1020;font-weight:600}
+  .btn:disabled{opacity:.5;cursor:not-allowed}
+  .btn.sm{padding:4px 8px;font-size:12px}
+  .card{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px}
+  .hint{font-size:12px;color:var(--muted);line-height:1.6}
+  .hint a{color:var(--accent)}
+  .check{display:flex;gap:6px;align-items:center;font-size:13px}
+  .samples button{display:block;width:100%;text-align:left;margin-bottom:6px;font-size:13px}
+  table.price{width:100%;border-collapse:collapse;font-size:12px}
+  table.price td,table.price th{padding:3px 4px;border-bottom:1px solid var(--line);text-align:left}
+  table.price input{padding:3px 5px;font-size:12px;width:64px}
+  main{display:flex;flex-direction:column;min-width:0;height:100vh}
+  #chat{flex:1;overflow:auto;padding:20px 24px;display:flex;flex-direction:column;gap:16px}
+  .msg{max-width:900px;width:100%;margin:0 auto}
+  .msg .who{font-size:12px;color:var(--muted);margin-bottom:6px}
+  .user .bubble{background:#1d2a4a;border:1px solid #2c3f6e;border-radius:10px;padding:10px 12px;white-space:pre-wrap}
+  .part{margin-bottom:10px}
+  .text{line-height:1.7}
+  .text pre{background:#0b0d12;border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto}
+  .text code{font-family:"DM Mono",ui-monospace,Consolas,monospace;font-size:13px}
+  .text table{border-collapse:collapse}.text td,.text th{border:1px solid var(--line);padding:4px 8px}
+  .block{border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .block .head{display:flex;justify-content:space-between;align-items:center;padding:6px 10px;font-size:12px;background:#12151c;color:var(--muted)}
+  .block .head b{color:var(--text);font-weight:600}
+  .block pre{margin:0;padding:12px;overflow:auto;background:#0b0d12;font-family:"DM Mono",ui-monospace,Consolas,monospace;font-size:13px;line-height:1.5}
+  .code .head b::before{content:"▶ ";color:var(--accent)}
+  .result.ok .head b::before{content:"✔ ";color:var(--ok)}
+  .result.bad .head b::before{content:"✖ ";color:var(--err)}
+  .result pre{white-space:pre-wrap;color:#cfe3cf}
+  .result.bad pre{color:#f5c2c2}
+  .img img{max-width:100%;border-radius:8px;background:#fff;display:block}
+  .thought{font-size:13px;color:var(--muted);border-left:3px solid var(--line);padding-left:10px;white-space:pre-wrap}
+  details summary{cursor:pointer;color:var(--muted);font-size:12px}
+  .usage{font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;gap:10px;margin-top:6px;font-family:"DM Mono",ui-monospace,monospace}
+  .usage .cost{color:var(--warn)}
+  .err{color:var(--err);white-space:pre-wrap;font-size:13px}
+  .composer{border-top:1px solid var(--line);padding:12px 24px;background:var(--panel)}
+  .composer .inner{max-width:900px;margin:0 auto}
+  .files{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+  .chip{background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:12px;display:flex;gap:6px;align-items:center}
+  .chip button{background:none;border:none;cursor:pointer;color:var(--muted);padding:0}
+  #prompt{resize:vertical;min-height:70px;max-height:300px}
+  .empty{margin:auto;text-align:center;color:var(--muted);max-width:520px;line-height:1.8}
+  .empty h2{color:var(--text);font-size:20px}
+  .spinner{display:inline-block;width:12px;height:12px;border:2px solid var(--muted);border-top-color:transparent;border-radius:50%;animation:spin 1s linear infinite;vertical-align:-2px}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .total{font-family:"DM Mono",ui-monospace,monospace;font-size:12px}
+  .menu-toggle{display:none}
+  @media (max-width:820px){
+    .app{grid-template-columns:1fr}
+    aside{position:fixed;inset:0 20% 0 0;z-index:10;transform:translateX(-105%);transition:transform .2s}
+    aside.open{transform:none}
+    .menu-toggle{display:inline-block}
+    #chat{padding:14px}
+    .composer{padding:10px 14px}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside id="side">
+    <div class="row" style="align-items:flex-start">
+      <h1>Gemini Code Execution<small>BYOK 體驗：讓模型自己寫 Python 並在 Google 沙箱執行</small></h1>
+      <button class="btn sm menu-toggle" style="flex:0" onclick="side.classList.remove('open')">✕</button>
+    </div>
+
+    <div>
+      <label>Gemini API Key</label>
+      <div class="row">
+        <input type="password" id="apiKey" placeholder="AIza..." autocomplete="off">
+        <button class="btn sm" style="flex:0" id="toggleKey">👁</button>
+      </div>
+      <div class="check" style="margin-top:6px"><input type="checkbox" id="rememberKey"><span>記住在此瀏覽器 (localStorage)</span></div>
+      <div class="hint">金鑰只在你的瀏覽器中，直接呼叫 <code>generativelanguage.googleapis.com</code>，不經任何第三方伺服器。到 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">AI Studio</a> 取得金鑰。</div>
+    </div>
+
+    <div>
+      <label>模型</label>
+      <div class="row">
+        <select id="model"></select>
+        <button class="btn sm" style="flex:0" id="loadModels" title="用金鑰從 API 讀取可用模型">↻</button>
+      </div>
+      <input type="text" id="customModel" placeholder="或輸入自訂模型 ID（優先）" style="margin-top:6px">
+    </div>
+
+    <div class="card">
+      <div class="check"><input type="checkbox" id="useCodeExec" checked><span><b>啟用 code_execution 工具</b></span></div>
+      <div class="check" style="margin-top:6px"><input type="checkbox" id="showThoughts"><span>顯示思考摘要 (includeThoughts)</span></div>
+      <div style="margin-top:8px">
+        <label>Temperature（空白＝預設）</label>
+        <input type="number" id="temperature" min="0" max="2" step="0.1" placeholder="預設">
+      </div>
+      <div style="margin-top:8px">
+        <label>System instruction（選填）</label>
+        <textarea id="system" rows="2" placeholder="例如：請用繁體中文回答，數值計算一律寫程式驗證。"></textarea>
+      </div>
+    </div>
+
+    <div class="samples">
+      <label>範例提示</label>
+      <button class="btn" data-p="前 50 個質數的總和是多少？請產生並執行程式碼來計算，確保包含全部 50 個質數。">🔢 前 50 個質數總和（官方經典範例）</button>
+      <button class="btn" data-p="用 matplotlib 畫出 y = sin(x) 與 y = cos(x) 在 0 到 4π 的圖，標示交點，並計算交點座標。">📈 畫 sin/cos 並求交點</button>
+      <button class="btn" data-p="用蒙地卡羅法模擬 1,000,000 個點估算圓周率，並畫出前 2000 個點的散佈圖，圓內外用不同顏色。">🎯 蒙地卡羅估算 π</button>
+      <button class="btn" data-p="我每月定期定額投資 1 萬元，年化報酬 6%，持續 20 年。請寫程式計算最終資產，並畫出每年的資產成長曲線與累積投入本金比較。">💰 定期定額複利試算</button>
+      <button class="btn" data-p="請分析我上傳的檔案：先列出欄位與基本統計，再挑最有意思的兩個欄位畫圖，並說明你的發現。">📄 分析上傳的 CSV（先上傳檔案）</button>
+      <button class="btn" data-p="strawberry 這個字裡有幾個 r？請用程式驗證。">🍓 strawberry 有幾個 r</button>
+    </div>
+
+    <div>
+      <label>價格設定（USD / 1M tokens，可自行修改）</label>
+      <table class="price" id="priceTable"><thead><tr><th>模型</th><th>輸入</th><th>輸出</th></tr></thead><tbody></tbody></table>
+      <div class="hint" style="margin-top:6px">
+        預設值為參考價，請以 <a href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noopener">官方定價頁</a> 為準。<br>
+        <b>計費說明：</b>code_execution 本身不另收工具費。模型產生的程式碼與文字算<b>輸出 token</b>；程式執行結果會被送回模型作為中間步驟，算<b>輸入 token</b>（<code>toolUsePromptTokenCount</code>）。思考 token 以輸出價計。
+      </div>
+    </div>
+
+    <div class="card total" id="sessionTotal">本次對話累計：0 tokens · $0.0000</div>
+
+    <div class="hint">
+      <b>限制（依官方文件）</b>：沙箱單次執行最長約 30 秒；出錯時模型最多自動重試 5 次；只能使用預裝函式庫（numpy、pandas、matplotlib、scipy、sympy、scikit-learn 等），無法 pip install、無網路；圖表僅支援 matplotlib 輸出為圖片。
+    </div>
+  </aside>
+
+  <main>
+    <div id="chat">
+      <div class="empty" id="empty">
+        <h2>🧪 讓 Gemini 寫程式並執行</h2>
+        <p>輸入金鑰後，在下方問一個需要計算、統計或畫圖的問題。<br>你會看到模型產生的 <b>Python 程式碼</b>、沙箱的 <b>執行結果</b>、<b>matplotlib 圖表</b>，以及每次呼叫的 <b>token 用量與估算費用</b>。</p>
+        <p><button class="btn menu-toggle" onclick="side.classList.add('open')">☰ 開啟設定</button></p>
+      </div>
+    </div>
+    <div class="composer">
+      <div class="inner">
+        <div class="files" id="fileChips"></div>
+        <textarea id="prompt" placeholder="例如：計算 1 到 1000 中所有能被 3 或 5 整除的數之和，並畫出累積和曲線。(Ctrl/⌘ + Enter 送出)"></textarea>
+        <div class="row" style="margin-top:8px;justify-content:space-between">
+          <div class="row" style="flex:0;gap:6px">
+            <button class="btn sm menu-toggle" style="flex:0" onclick="side.classList.add('open')">☰</button>
+            <label class="btn sm" style="flex:0;margin:0;color:var(--text)">📎 上傳檔案<input type="file" id="fileInput" multiple hidden accept=".csv,.txt,.json,.tsv,.md,.py,.xml,.png,.jpg,.jpeg,.webp,.pdf,text/*,image/*,application/pdf"></label>
+            <button class="btn sm" style="flex:0" id="clearBtn">🗑 清除對話</button>
+          </div>
+          <button class="btn primary" style="flex:0" id="sendBtn">送出</button>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const side = $('#side');
+const API = 'https://generativelanguage.googleapis.com/v1beta';
+
+// ---- 預設模型與參考價格 (USD / 1M tokens) ----
+const DEFAULT_MODELS = [
+  {id:'gemini-2.5-flash',      in:0.30, out:2.50},
+  {id:'gemini-2.5-flash-lite', in:0.10, out:0.40},
+  {id:'gemini-2.5-pro',        in:1.25, out:10.00},
+  {id:'gemini-3-flash-preview',in:0.50, out:3.00},
+  {id:'gemini-3-pro-preview',  in:2.00, out:12.00},
+];
+let prices = JSON.parse(localStorage.getItem('gce_prices') || 'null') || Object.fromEntries(DEFAULT_MODELS.map(m=>[m.id,{in:m.in,out:m.out}]));
+
+let history = [];       // Gemini contents[]
+let pendingFiles = [];  // {name, mimeType, data(base64), size}
+let totals = {tokens:0, cost:0};
+let busy = false;
+
+// ---- 初始化 ----
+const savedKey = localStorage.getItem('gce_key');
+if (savedKey){ $('#apiKey').value = savedKey; $('#rememberKey').checked = true; }
+fillModelSelect(Object.keys(prices));
+$('#model').value = localStorage.getItem('gce_model') || 'gemini-2.5-flash';
+renderPriceTable();
+
+$('#toggleKey').onclick = () => { const i=$('#apiKey'); i.type = i.type==='password'?'text':'password'; };
+$('#rememberKey').onchange = saveKey;
+$('#apiKey').oninput = saveKey;
+function saveKey(){
+  if ($('#rememberKey').checked) localStorage.setItem('gce_key', $('#apiKey').value.trim());
+  else localStorage.removeItem('gce_key');
+}
+$('#model').onchange = () => { localStorage.setItem('gce_model', $('#model').value); renderPriceTable(); };
+$('#customModel').oninput = renderPriceTable;
+
+document.querySelectorAll('.samples button').forEach(b => b.onclick = () => {
+  $('#prompt').value = b.dataset.p; $('#prompt').focus(); side.classList.remove('open');
+});
+
+function fillModelSelect(ids){
+  const cur = $('#model').value;
+  $('#model').innerHTML = ids.map(id=>`<option value="${esc(id)}">${esc(id)}</option>`).join('');
+  if (ids.includes(cur)) $('#model').value = cur;
+}
+
+$('#loadModels').onclick = async () => {
+  const key = $('#apiKey').value.trim();
+  if (!key) return alert('請先輸入 API Key');
+  try{
+    let ids = [], token = '';
+    do{
+      const r = await fetch(`${API}/models?pageSize=1000${token?`&pageToken=${token}`:''}`, {headers:{'x-goog-api-key':key}});
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error?.message || r.status);
+      ids.push(...(j.models||[])
+        .filter(m => (m.supportedGenerationMethods||[]).includes('generateContent') && /gemini/.test(m.name) && !/(tts|image|embedding|live|audio)/.test(m.name))
+        .map(m => m.name.replace('models/','')));
+      token = j.nextPageToken || '';
+    } while(token);
+    const merged = [...new Set([...Object.keys(prices), ...ids])];
+    fillModelSelect(merged);
+    alert(`已載入 ${ids.length} 個可用模型`);
+  }catch(e){ alert('讀取模型失敗：' + e.message); }
+};
+
+function currentModel(){ return $('#customModel').value.trim() || $('#model').value; }
+
+function renderPriceTable(){
+  const m = currentModel();
+  if (!prices[m]) prices[m] = {in:0, out:0};
+  const tb = $('#priceTable tbody');
+  tb.innerHTML = Object.entries(prices).map(([id,p]) => `
+    <tr style="${id===m?'color:var(--accent)':''}"><td>${esc(id)}</td>
+    <td><input type="number" step="0.01" min="0" data-id="${esc(id)}" data-k="in" value="${p.in}"></td>
+    <td><input type="number" step="0.01" min="0" data-id="${esc(id)}" data-k="out" value="${p.out}"></td></tr>`).join('');
+  tb.querySelectorAll('input').forEach(i => i.onchange = () => {
+    prices[i.dataset.id][i.dataset.k] = parseFloat(i.value)||0;
+    localStorage.setItem('gce_prices', JSON.stringify(prices));
+  });
+}
+
+// ---- 檔案上傳 ----
+$('#fileInput').onchange = async e => {
+  for (const f of e.target.files){
+    if (f.size > 15*1024*1024){ alert(`${f.name} 超過 15MB，inline 上傳不支援`); continue; }
+    const data = await new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(r.result.split(',')[1]); r.onerror=rej; r.readAsDataURL(f); });
+    let mime = f.type || 'text/plain';
+    if (/\.(csv)$/i.test(f.name)) mime = 'text/csv';
+    else if (/\.(tsv|txt|md|py|json|xml)$/i.test(f.name) && !f.type) mime = 'text/plain';
+    pendingFiles.push({name:f.name, mimeType:mime, data, size:f.size});
+  }
+  e.target.value = '';
+  renderChips();
+};
+function renderChips(){
+  $('#fileChips').innerHTML = pendingFiles.map((f,i)=>`<span class="chip">📄 ${esc(f.name)} <small>${(f.size/1024).toFixed(1)}KB</small><button data-i="${i}">✕</button></span>`).join('');
+  $('#fileChips').querySelectorAll('button').forEach(b => b.onclick = () => { pendingFiles.splice(+b.dataset.i,1); renderChips(); });
+}
+
+// ---- 對話 ----
+$('#clearBtn').onclick = () => {
+  history = []; totals = {tokens:0,cost:0}; updateTotal();
+  $('#chat').innerHTML = ''; $('#chat').appendChild(emptyEl);
+};
+const emptyEl = $('#empty');
+$('#sendBtn').onclick = send;
+$('#prompt').addEventListener('keydown', e => { if (e.key==='Enter' && (e.ctrlKey||e.metaKey)) send(); });
+
+async function send(){
+  if (busy) return;
+  const key = $('#apiKey').value.trim();
+  const text = $('#prompt').value.trim();
+  if (!key){ side.classList.add('open'); return alert('請先輸入 Gemini API Key'); }
+  if (!text && !pendingFiles.length) return;
+
+  emptyEl.remove();
+  const parts = [];
+  pendingFiles.forEach(f => parts.push({inlineData:{mimeType:f.mimeType, data:f.data}}));
+  if (text) parts.push({text});
+  const userMsg = {role:'user', parts};
+  addUserBubble(text, pendingFiles.map(f=>f.name));
+  pendingFiles = []; renderChips(); $('#prompt').value = '';
+
+  const model = currentModel();
+  const body = { contents:[...history, userMsg] };
+  if ($('#useCodeExec').checked) body.tools = [{code_execution:{}}];
+  const sys = $('#system').value.trim();
+  if (sys) body.systemInstruction = {parts:[{text:sys}]};
+  const gen = {};
+  const t = $('#temperature').value;
+  if (t !== '') gen.temperature = parseFloat(t);
+  if ($('#showThoughts').checked) gen.thinkingConfig = {includeThoughts:true};
+  if (Object.keys(gen).length) body.generationConfig = gen;
+
+  const box = addModelBox(model);
+  setBusy(true);
+  const started = performance.now();
+  try{
+    const r = await fetch(`${API}/models/${encodeURIComponent(model)}:generateContent`, {
+      method:'POST', headers:{'Content-Type':'application/json','x-goog-api-key':key}, body:JSON.stringify(body)
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error?.message || `HTTP ${r.status}`);
+    const cand = j.candidates?.[0];
+    const content = cand?.content;
+    box.body.innerHTML = '';
+    if (!content?.parts?.length){
+      box.body.innerHTML = `<div class="err">沒有回傳內容（finishReason: ${esc(cand?.finishReason || j.promptFeedback?.blockReason || 'unknown')}）</div>`;
+    } else {
+      renderParts(content.parts, box.body);
+      // 存入歷史（保留 thoughtSignature 等欄位以支援多輪）
+      history.push(userMsg, {role:'model', parts:content.parts});
+    }
+    renderUsage(box.foot, j.usageMetadata, model, (performance.now()-started)/1000);
+  }catch(e){
+    box.body.innerHTML = `<div class="err">❌ ${esc(e.message)}</div>`;
+  }finally{
+    setBusy(false);
+  }
+}
+
+function setBusy(b){ busy=b; $('#sendBtn').disabled=b; $('#sendBtn').innerHTML = b?'<span class="spinner"></span> 執行中…':'送出'; }
+
+function addUserBubble(text, files){
+  const d = document.createElement('div'); d.className='msg user';
+  d.innerHTML = `<div class="who">你</div><div class="bubble">${files.length?`<div style="font-size:12px;color:var(--muted);margin-bottom:4px">📎 ${files.map(esc).join(', ')}</div>`:''}${esc(text)}</div>`;
+  $('#chat').appendChild(d); scrollDown();
+}
+function addModelBox(model){
+  const d = document.createElement('div'); d.className='msg model';
+  d.innerHTML = `<div class="who">Gemini · ${esc(model)}</div><div class="body"><span class="spinner"></span> <span class="hint">模型思考、撰寫並執行程式中…</span></div><div class="foot"></div>`;
+  $('#chat').appendChild(d); scrollDown();
+  return {body:d.querySelector('.body'), foot:d.querySelector('.foot')};
+}
+
+function renderParts(parts, el){
+  let step = 0;
+  for (const p of parts){
+    const w = document.createElement('div'); w.className='part';
+    if (p.thought && p.text){
+      w.innerHTML = `<details><summary>💭 思考摘要</summary><div class="thought">${esc(p.text)}</div></details>`;
+    } else if (p.executableCode){
+      step++;
+      const code = p.executableCode.code || '';
+      w.innerHTML = `<div class="block code"><div class="head"><b>產生的程式碼 #${step}</b><span>${esc((p.executableCode.language||'PYTHON').toLowerCase())} <button class="btn sm copy">複製</button></span></div><pre><code class="language-python"></code></pre></div>`;
+      const c = w.querySelector('code'); c.textContent = code;
+      if (window.hljs) hljs.highlightElement(c);
+      w.querySelector('.copy').onclick = ev => { navigator.clipboard.writeText(code); ev.target.textContent='已複製'; setTimeout(()=>ev.target.textContent='複製',1200); };
+    } else if (p.codeExecutionResult){
+      const ok = p.codeExecutionResult.outcome === 'OUTCOME_OK';
+      const out = p.codeExecutionResult.output || '(無輸出)';
+      w.innerHTML = `<div class="block result ${ok?'ok':'bad'}"><div class="head"><b>沙箱執行結果</b><span>${esc(p.codeExecutionResult.outcome||'')}</span></div><pre></pre></div>`;
+      w.querySelector('pre').textContent = out;
+    } else if (p.inlineData){
+      const {mimeType, data} = p.inlineData;
+      if (/^image\//.test(mimeType)){
+        w.className += ' img';
+        w.innerHTML = `<div class="block"><div class="head"><b>🖼 產生的圖表</b><a class="btn sm" download="chart.${mimeType.split('/')[1]}" href="data:${mimeType};base64,${data}">下載</a></div><div style="padding:10px;background:#fff"><img src="data:${mimeType};base64,${data}" alt="code execution output"></div></div>`;
+      } else {
+        w.innerHTML = `<div class="hint">📦 回傳檔案（${esc(mimeType)}）<a class="btn sm" download="output" href="data:${mimeType};base64,${data}">下載</a></div>`;
+      }
+    } else if (typeof p.text === 'string'){
+      w.className += ' text';
+      w.innerHTML = (window.marked && window.DOMPurify) ? DOMPurify.sanitize(marked.parse(p.text)) : esc(p.text).replace(/\n/g,'<br>');
+      w.querySelectorAll('pre code').forEach(c => window.hljs && hljs.highlightElement(c));
+    } else {
+      continue;
+    }
+    el.appendChild(w);
+  }
+  scrollDown();
+}
+
+function renderUsage(el, u, model, secs){
+  if (!u){ el.innerHTML = ''; return; }
+  const p = prices[model] || {in:0,out:0};
+  const prompt = u.promptTokenCount||0, tool = u.toolUsePromptTokenCount||0;
+  const cand = u.candidatesTokenCount||0, think = u.thoughtsTokenCount||0;
+  const total = u.totalTokenCount || (prompt+tool+cand+think);
+  const cost = ((prompt+tool)*p.in + (cand+think)*p.out) / 1e6;
+  totals.tokens += total; totals.cost += cost; updateTotal();
+  el.innerHTML = `<div class="usage">
+    <span title="promptTokenCount">輸入 ${prompt}</span>
+    <span title="toolUsePromptTokenCount：程式執行結果回送模型">工具輸入 ${tool}</span>
+    <span title="candidatesTokenCount：程式碼＋文字">輸出 ${cand}</span>
+    <span title="thoughtsTokenCount">思考 ${think}</span>
+    <span>合計 ${total}</span>
+    <span class="cost">≈ $${cost.toFixed(5)}</span>
+    <span>${secs.toFixed(1)}s</span>
+  </div>
+  <details><summary>原始 usageMetadata</summary><pre class="hint">${esc(JSON.stringify(u,null,2))}</pre></details>`;
+}
+function updateTotal(){ $('#sessionTotal').textContent = `本次對話累計：${totals.tokens.toLocaleString()} tokens · $${totals.cost.toFixed(4)}`; }
+
+function scrollDown(){ const c=$('#chat'); c.scrollTop = c.scrollHeight; }
+function esc(s){ return String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+</script>
+</body>
+</html>
