@@ -11,6 +11,7 @@ import { AvatarGesturePlayer } from "./avatar-gestures.js";
 import { collectSessionContext } from "./session-context.js";
 import { randomRoomCode, createPeer } from "./webrtc-link.js";
 import { DEFAULT_SHOW_CONFIG, loadShowConfig, resolveSegment } from "./show-config.js";
+import { ensureVoiceOption, populateVoiceControls } from "./voice-list.js";
 
 // stage.js — 投影端筆電使用：只負責顯示 Avatar、連線 Gemini Live、播放語音（接會場音響）。
 // 不做任何現場控制——push-to-talk 與 Rundown 環節切換的指令，全部來自手機（operator.html）
@@ -622,6 +623,7 @@ import { DEFAULT_SHOW_CONFIG, loadShowConfig, resolveSegment } from "./show-conf
       this.ui.settingsDialog.addEventListener("click", (event) => { if (event.target === this.ui.settingsDialog) this.closeSettings(); });
       this.ui.toggleKey.addEventListener("click", () => { const visible = this.ui.apiKey.type === "text"; this.ui.apiKey.type = visible ? "password" : "text"; this.ui.toggleKey.textContent = visible ? "show" : "hide"; });
       this.ui.settingsForm.addEventListener("input", () => this.saveSettings());
+      this.ui.loadVoices.addEventListener("click", () => this.loadVoiceList());
       this.ui.avatarModel.addEventListener("change", () => {
         this.saveSettings();
         const model = AVATAR_MODELS.find((entry) => entry.id === this.settings.avatarModel);
@@ -688,7 +690,8 @@ import { DEFAULT_SHOW_CONFIG, loadShowConfig, resolveSegment } from "./show-conf
     activateSegment(segment) {
       this.currentSegmentId = segment.id;
       this.ui.currentSegmentLabel.textContent = segment.label;
-      if (this.callActive && this.gemini.isConnected() && this.gemini.sendText(segment.context)) {
+      // 每個環節重新連線：用全新 session 承接該環節，避免長連線與舊對話累積。
+      if (this.callActive && this.gemini.switchSegment(segment.context)) {
         this.stateMachine.toThinking();
         this.peerLink.send({ type: "segment-ack", id: segment.id });
       }
@@ -698,6 +701,7 @@ import { DEFAULT_SHOW_CONFIG, loadShowConfig, resolveSegment } from "./show-conf
       this.peerLink.send({ type: "rundown-sync", schemaVersion: this.showConfig.schemaVersion, segments: this.showConfig.segments, currentId: this.currentSegmentId });
     }
     applySettings() {
+      ensureVoiceOption(this.ui.voice, this.settings.voice);
       this.ui.voice.value = this.settings.voice;
       this.ui.thinking.value = this.settings.thinking;
       this.ui.userSystemPrompt.value = this.settings.userSystemPrompt || DEFAULT_USER_SYSTEM_PROMPT;
@@ -714,6 +718,22 @@ import { DEFAULT_SHOW_CONFIG, loadShowConfig, resolveSegment } from "./show-conf
         avatarModel,
       };
       try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings)); } catch (_) { /* storage may be blocked */ }
+    }
+    // gemini-4-live 的聲音有 2000 多種，按需向 Voices API 載入，依語言挑選。
+    async loadVoiceList() {
+      const button = this.ui.loadVoices;
+      button.disabled = true;
+      button.textContent = "載入中…";
+      try {
+        const result = await populateVoiceControls({ apiKey: this.ui.apiKey.value.trim(), voiceSelect: this.ui.voice, languageSelect: this.ui.voiceLang });
+        this.saveSettings();
+        this.showToast(`已載入 ${result.count} 種聲音（${result.languages} 種語言）。`);
+      } catch (error) {
+        this.showError(error.message || "聲音清單載入失敗。", true);
+      } finally {
+        button.disabled = false;
+        button.textContent = "載入清單";
+      }
     }
     collectConfig() {
       const apiKey = this.ui.apiKey.value.trim();
@@ -926,7 +946,7 @@ import { DEFAULT_SHOW_CONFIG, loadShowConfig, resolveSegment } from "./show-conf
     const byId = (id) => document.getElementById(id);
     return {
       avatarCanvas: byId("avatarCanvas"), stageVisual: byId("stageVisual"), modelStatus: byId("modelStatus"), stageCard: byId("stageCard"), avatarStateLabel: byId("avatarStateLabel"), stageStateCopy: byId("stageStateCopy"), outputLevelValue: byId("outputLevelValue"), outputLevelBar: byId("outputLevelBar"), currentSegmentLabel: byId("currentSegmentLabel"),
-      startCall: byId("startCall"), callButtonIcon: byId("callButtonIcon"), callButtonLabel: byId("callButtonLabel"), settingsButton: byId("settingsButton"), settingsDialog: byId("settingsDialog"), closeSettings: byId("closeSettings"), connectionBadge: byId("connectionBadge"), settingsForm: byId("settingsForm"), apiKey: byId("apiKey"), toggleKey: byId("toggleKey"), voice: byId("voice"), thinking: byId("thinking"), avatarModel: byId("avatarModel"), userSystemPrompt: byId("userSystemPrompt"), sessionClock: byId("sessionClock"), toastRegion: byId("toastRegion"),
+      startCall: byId("startCall"), callButtonIcon: byId("callButtonIcon"), callButtonLabel: byId("callButtonLabel"), settingsButton: byId("settingsButton"), settingsDialog: byId("settingsDialog"), closeSettings: byId("closeSettings"), connectionBadge: byId("connectionBadge"), settingsForm: byId("settingsForm"), apiKey: byId("apiKey"), toggleKey: byId("toggleKey"), voice: byId("voice"), voiceLang: byId("voiceLang"), loadVoices: byId("loadVoices"), thinking: byId("thinking"), avatarModel: byId("avatarModel"), userSystemPrompt: byId("userSystemPrompt"), sessionClock: byId("sessionClock"), toastRegion: byId("toastRegion"),
       pairPanel: byId("pairPanel"), roomCode: byId("roomCode"), roomUrl: byId("roomUrl"), qrCanvas: byId("qrCanvas"), qrLink: byId("qrLink"), peerBadge: byId("peerBadge"),
       pipButton: byId("pipButton"),
     };

@@ -41,6 +41,15 @@ python3 -m http.server 4173
 
 兩台裝置之間用 WebRTC（PeerJS 公用訊號伺服器牽線）的同一條有序 data channel 傳送 PCM 音訊與控制指令。手機與單機共用 AudioWorklet 收音，放開後會先送完句尾，再結束回合。更新時須同時重新整理手機與投影端，新舊音訊協定不能混用。會場 Wi-Fi 若限制 P2P，仍可能需要自備 TURN。
 
+## Live 模型與連線策略（`gemini-4-live`）
+
+模型固定為 `gemini-4-live`（[`host-config.js`](./host-config.js)），走 Bidi WebSocket，手動 VAD（PTT）、表情／動作工具與逐字稿設定沿用。
+
+- **每個環節重新連線**：operator 按下 Rundown 環節按鈕時，stage 以 `GeminiLiveClient.switchSegment()` 乾淨結束目前連線，建立全新 session（不續傳舊對話、重置 resumption handle），連上後先把環境資訊當成歷史送出，再送該環節的 `context` 讓 Nami 開口。重連期間 PTT 暫停，連上後恢復。環節仍由工作人員手動切換，不依時間表自動切換。尚未開始對話時按環節按鈕只會更新目前環節，不會連線。
+- **閒置 keepalive**：Bidi 連線 120 秒沒有任何 client 訊息會被伺服器以 1008 關閉（實測在 02:00 發生）。連線後每 30 秒送一則不觸發回覆的空 `clientContent`；若仍被閒置關閉，會立即重連且不計入 3 次失敗上限。
+- **聲音選擇**：設定頁「聲音語言」旁的「載入清單」會用目前填的 API key 呼叫 Voices API（`GET /v1beta/voices?type=prebuilt`），載入 2000 多種聲音，先選語言再從 Voice 挑選，下次連線生效。清單不會快取，每次需要時才載入。預設仍是 Aoede。
+- 免費層 API key 的輸入輸出會被 Google 用來改進產品，且尾牙的人名與公司情境會送出；正式場建議使用付費層。
+
 ## 浮動視窗（切換分頁時 Avatar 仍浮在最上層）
 
 `stage.html` 右上角設定齒輪旁多一顆浮動視窗圖示按鈕（`documentPictureInPicture`，Chrome/Edge 116+ 才支援，不支援的瀏覽器按鈕不會出現，其餘功能不受影響）。按下後會把整塊 Avatar 畫面（canvas、狀態文字）搬進一個獨立、永遠置頂、可拖曳可縮放的小視窗，用途是尾牙現場要在同一台投影端筆電切到小遊戲、抽獎等其他分頁時，Nami 仍浮在畫面最上層。再按一次會搬回原本位置，動畫不會因此卡住。
