@@ -8,7 +8,7 @@ import * as transcript from "../transcript.js";
 
 const root = new URL("../", import.meta.url);
 const shared = {};
-for (const name of ["live-session.js", "audio-player.js", "microphone.js", "host-config.js", "webrtc-link.js", "show-config.js"]) {
+for (const name of ["live-session.js", "audio-player.js", "microphone.js", "host-config.js", "webrtc-link.js", "show-config.js", "voice-list.js"]) {
   Object.assign(shared, await import(new URL(name, root)));
 }
 
@@ -58,11 +58,11 @@ test("host instructions describe every supported gesture", () => {
   }
 });
 
-test("Gemini Live 3.8 setup omits thinking config and enables async tools", () => {
+test("Gemini Live 4 setup omits thinking config and enables async tools", () => {
   const client = new shared.GeminiLiveClient({ on() {} });
   client.config = { voice: "Aoede", thinking: "HIGH" };
   const setup = client.setupMessage().setup;
-  assert.equal(setup.model, "models/gemini-3.8-live");
+  assert.equal(setup.model, "models/gemini-4-live");
   assert.equal(setup.generationConfig.thinkingConfig, undefined);
   assert.equal(setup.proactivity, undefined);
   assert.equal(setup.realtimeInputConfig.automaticActivityDetection.disabled, true);
@@ -322,6 +322,104 @@ test("interaction status survives omitted fields and blocks reconnect until IDLE
   assert.equal(f.client.interactionStatus, "");
 });
 
+test("segment switch reconnects with a fresh session and then sends the segment prompt", () => {
+  const f = fixture("stage.js"), closes = [], lost = [], connects = [];
+  f.client.connect = (reconnecting) => connects.push(reconnecting);
+  f.socket.close = (code, reason) => closes.push([code, reason]);
+  f.app.bus.on("gemini.connection-lost", () => lost.push(1));
+  Object.assign(f.client, { resumptionHandle: "old-handle", initialContextSent: true, failures: 2, responsePending: true, inputActive: true });
+  f.client.config.sessionContext = "環境資訊";
+  assert.equal(f.client.switchSegment("  [環節切換] 抽獎  "), true);
+  assert.deepEqual(closes, [[1000, "segment switch"]]);
+  assert.equal(lost.length, 1);
+  assert.deepEqual(connects, [false]);
+  assert.equal(f.client.resumptionHandle, "");
+  assert.equal(f.client.failures, 0);
+  assert.equal(f.client.responsePending, false);
+  assert.equal(f.client.inputActive, false);
+  const next = { readyState: 1, send: raw => f.sent.push(JSON.parse(raw)), close() {} };
+  f.client.socket = next;
+  const before = f.sent.length;
+  f.client.handleMessage(next, { setupComplete: {} });
+  const turns = f.sent.slice(before).map(x => x.clientContent);
+  assert.equal(turns.length, 2);
+  assert.equal(turns[0].turns[0].parts[0].text, "環境資訊");
+  assert.equal(turns[1].turns[0].parts[0].text, "[環節切換] 抽獎");
+  assert.equal(turns[1].turnComplete, true);
+  assert.equal(f.client.pendingSegmentContext, "");
+  f.client.disconnect(false);
+});
+
+test("segment switch is refused without an active session or prompt", () => {
+  const f = fixture("stage.js");
+  f.client.connect = () => {};
+  assert.equal(f.client.switchSegment("   "), false);
+  f.client.stopped = true;
+  assert.equal(f.client.switchSegment("x"), false);
+});
+
+test("a pending segment prompt survives a failed first connection attempt", () => {
+  const f = fixture("stage.js");
+  f.client.connect = () => {};
+  f.client.switchSegment("[環節切換] 尾聲");
+  const dead = { readyState: 3, send() {}, close() {} };
+  f.client.socket = dead;
+  f.client.handleClose(dead, { code: 1006, reason: "" });
+  assert.equal(f.client.pendingSegmentContext, "[環節切換] 尾聲");
+  f.client.disconnect(false);
+});
+
+test("client inactivity close reconnects without using a failure retry", () => {
+  const f = fixture("stage.js"), statuses = [];
+  f.app.bus.on("gemini.status", s => statuses.push(s));
+  f.client.connect = () => {};
+  f.client.failures = 2;
+  f.client.handleClose(f.socket, { code: 1008, reason: "Session closed due to client inactivity." });
+  assert.equal(f.client.failures, 2);
+  assert.equal(statuses.at(-1).status, "reconnecting");
+  assert.ok(f.client.reconnectTimer);
+  f.client.disconnect(false);
+  const g = fixture("stage.js");
+  g.client.connect = () => {};
+  g.client.handleClose(g.socket, { code: 1008, reason: "Policy" });
+  assert.equal(g.client.failures, 1);
+  g.client.disconnect(false);
+});
+
+test("keepalive sends a non-triggering empty turn only while idle and connected", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const f = fixture("stage.js");
+  f.client.startKeepalive();
+  t.mock.timers.tick(30000);
+  const last = f.sent.at(-1);
+  assert.equal(last.clientContent.turnComplete, false);
+  assert.equal(last.clientContent.turns[0].role, "user");
+  const count = f.sent.length;
+  f.client.inputActive = true;
+  t.mock.timers.tick(30000);
+  assert.equal(f.sent.length, count);
+  f.client.inputActive = false;
+  f.client.stopKeepalive();
+  t.mock.timers.tick(60000);
+  assert.equal(f.sent.length, count);
+});
+
+for (const page of ["app.js", "stage.js"]) {
+  test(`${page}: segment switch reconnects instead of sending text`, () => {
+    const f = fixture(page), sent = [], calls = [];
+    f.app.peerLink.send = message => sent.push(message);
+    f.app.ui = new Proxy({}, { get: () => ({ textContent: "", querySelectorAll: () => [] }) });
+    f.app.addSystem = () => {};
+    f.client.switchSegment = text => { calls.push(text); return true; };
+    f.app.activateSegment({ id: "lucky_draw", label: "抽獎", context: "[環節切換] 抽獎" });
+    assert.deepEqual(calls, ["[環節切換] 抽獎"]);
+    if (page === "stage.js") assert.deepEqual({ ...sent.at(-1) }, { type: "segment-ack", id: "lucky_draw" });
+    f.app.callActive = false;
+    f.app.activateSegment({ id: "closing", label: "尾聲", context: "x" });
+    assert.equal(calls.length, 1);
+  });
+}
+
 test("tool results are not sent to a replaced socket", () => {
   const f = fixture("stage.js"), errors = [];
   f.app.bus.on("gemini.error", error => errors.push(error.message));
@@ -502,9 +600,12 @@ test("stage uses the loaded JSON rundown and syncs it to the operator", () => {
   assert.equal(messages[0].segments[0].context, "請宣布自訂環節開始。");
 
   f.app.callActive = true;
+  const switched = [];
+  f.client.switchSegment = text => { switched.push(text); return true; };
   f.app.handlePeerData({ type: "segment", id: "custom" });
-  assert.equal(f.sent.at(-1).clientContent.turns[0].parts[0].text, "請宣布自訂環節開始。");
-  assert.equal(f.sent.at(-1).clientContent.turnComplete, true);
+  assert.deepEqual(switched, ["請宣布自訂環節開始。"]);
+  assert.equal(f.app.currentSegmentId, "custom");
+  assert.equal(messages.at(-1).type, "segment-ack");
 });
 
 test("leaving picture-in-picture moves the existing scene without stopping speech", () => {

@@ -12,6 +12,7 @@ import { AvatarGesturePlayer } from "./avatar-gestures.js";
 import { collectSessionContext } from "./session-context.js";
 import { mergePartial, normalizeTranscript } from "./transcript.js";
 import { DEFAULT_SHOW_CONFIG, loadShowConfig } from "./show-config.js";
+import { ensureVoiceOption, populateVoiceControls } from "./voice-list.js";
 
 // 這個檔案是 web/Avatar/app.js 的分支版本：沿用同一套 VRM / Gemini Live / Lip Sync 架構，
 // 但把「使用者開麥克風、伺服器自動偵測講話起訖」改成「工作人員按住按鈕才送話（push-to-talk）」，
@@ -615,6 +616,7 @@ import { DEFAULT_SHOW_CONFIG, loadShowConfig } from "./show-config.js";
       this.ui.settingsDialog.addEventListener("click", (event) => { if (event.target === this.ui.settingsDialog) this.closeSettings(); });
       this.ui.toggleKey.addEventListener("click", () => { const visible = this.ui.apiKey.type === "text"; this.ui.apiKey.type = visible ? "password" : "text"; this.ui.toggleKey.textContent = visible ? "show" : "hide"; });
       this.ui.settingsForm.addEventListener("input", () => this.saveSettings());
+      this.ui.loadVoices.addEventListener("click", () => this.loadVoiceList());
       this.ui.avatarModel.addEventListener("change", () => {
         this.saveSettings();
         const model = AVATAR_MODELS.find((entry) => entry.id === this.settings.avatarModel);
@@ -692,13 +694,14 @@ import { DEFAULT_SHOW_CONFIG, loadShowConfig } from "./show-config.js";
       this.ui.pttLabel.textContent = this.pttActive ? "放開結束＋輪到 Nami" : "按住說話";
     }
     activateSegment(segment) {
-      if (!this.callActive || !this.gemini.isConnected()) { this.showError("請先開始對話並等待 Gemini 連線完成，再切換環節。", true); return; }
+      if (!this.callActive) { this.showError("請先開始對話，再切換環節。", true); return; }
       this.currentSegmentId = segment.id;
       this.ui.currentSegmentLabel.textContent = segment.label;
       for (const button of this.ui.rundownBar.querySelectorAll("button")) button.classList.toggle("is-active", button.dataset.segment === segment.id);
-      if (this.gemini.sendText(segment.context)) { this.addSystem(`環節切換：${segment.label}`, false); this.stateMachine.toThinking(); }
+      if (this.gemini.switchSegment(segment.context)) { this.addSystem(`環節切換（重新連線）：${segment.label}`, false); this.stateMachine.toThinking(); }
     }
     applySettings() {
+      ensureVoiceOption(this.ui.voice, this.settings.voice);
       this.ui.voice.value = this.settings.voice;
       this.ui.thinking.value = this.settings.thinking;
       this.ui.userSystemPrompt.value = this.settings.userSystemPrompt || DEFAULT_USER_SYSTEM_PROMPT;
@@ -715,6 +718,22 @@ import { DEFAULT_SHOW_CONFIG, loadShowConfig } from "./show-config.js";
         avatarModel,
       };
       try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings)); } catch (_) { /* storage may be blocked */ }
+    }
+    // gemini-4-live 的聲音有 2000 多種，按需向 Voices API 載入，依語言挑選。
+    async loadVoiceList() {
+      const button = this.ui.loadVoices;
+      button.disabled = true;
+      button.textContent = "載入中…";
+      try {
+        const result = await populateVoiceControls({ apiKey: this.ui.apiKey.value.trim(), voiceSelect: this.ui.voice, languageSelect: this.ui.voiceLang });
+        this.saveSettings();
+        this.addSystem(`已載入 ${result.count} 種聲音（${result.languages} 種語言）。`, false);
+      } catch (error) {
+        this.showError(error.message || "聲音清單載入失敗。", true);
+      } finally {
+        button.disabled = false;
+        button.textContent = "載入清單";
+      }
     }
     collectConfig() {
       const apiKey = this.ui.apiKey.value.trim();
@@ -845,7 +864,7 @@ import { DEFAULT_SHOW_CONFIG, loadShowConfig } from "./show-config.js";
     const byId = (id) => document.getElementById(id);
     return {
       avatarCanvas: byId("avatarCanvas"), stageVisual: byId("stageVisual"), modelStatus: byId("modelStatus"), stageCard: byId("stageCard"), avatarStateLabel: byId("avatarStateLabel"), stageStateCopy: byId("stageStateCopy"), outputLevelValue: byId("outputLevelValue"), outputLevelBar: byId("outputLevelBar"), waveform: byId("waveform"),
-      startCall: byId("startCall"), callButtonIcon: byId("callButtonIcon"), callButtonLabel: byId("callButtonLabel"), settingsButton: byId("settingsButton"), settingsDialog: byId("settingsDialog"), closeSettings: byId("closeSettings"), connectionBadge: byId("connectionBadge"), transcript: byId("transcript"), textForm: byId("textForm"), textInput: byId("textInput"), settingsForm: byId("settingsForm"), apiKey: byId("apiKey"), toggleKey: byId("toggleKey"), voice: byId("voice"), thinking: byId("thinking"), avatarModel: byId("avatarModel"), userSystemPrompt: byId("userSystemPrompt"), sessionClock: byId("sessionClock"), toastRegion: byId("toastRegion"),
+      startCall: byId("startCall"), callButtonIcon: byId("callButtonIcon"), callButtonLabel: byId("callButtonLabel"), settingsButton: byId("settingsButton"), settingsDialog: byId("settingsDialog"), closeSettings: byId("closeSettings"), connectionBadge: byId("connectionBadge"), transcript: byId("transcript"), textForm: byId("textForm"), textInput: byId("textInput"), settingsForm: byId("settingsForm"), apiKey: byId("apiKey"), toggleKey: byId("toggleKey"), voice: byId("voice"), voiceLang: byId("voiceLang"), loadVoices: byId("loadVoices"), thinking: byId("thinking"), avatarModel: byId("avatarModel"), userSystemPrompt: byId("userSystemPrompt"), sessionClock: byId("sessionClock"), toastRegion: byId("toastRegion"),
       pttButton: byId("pttButton"), pttLabel: byId("pttLabel"), rundownBar: byId("rundownBar"), currentSegmentLabel: byId("currentSegmentLabel"),
     };
   }

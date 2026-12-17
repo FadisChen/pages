@@ -5,6 +5,9 @@ import { GEMINI_LIVE_MODEL, buildSystemInstruction } from "./host-config.js";
 
 const WS_BASE = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 const AUDIO_OUTPUT_RATE = 24000;
+// Bidi 連線 120 秒沒有任何 client 訊息會被伺服器以 1008 關閉（PTT 模式下整段不說話就會發生），
+// 所以閒置時每 30 秒送一則不觸發回應的空 clientContent。
+const KEEPALIVE_INTERVAL_MS = 30000;
 class GeminiLiveClient {
   constructor(bus) {
     this.bus = bus;
@@ -26,6 +29,8 @@ class GeminiLiveClient {
     this.initialContextSent = false;
     this.gestureUsed = false;
     this.turnHadAudio = false;
+    this.pendingSegmentContext = "";
+    this.keepaliveTimer = null;
     bus.on("audio.drained", () => { this.playbackPending = false; this.reconnectWhenIdle(); });
   }
   start(config) {
@@ -45,6 +50,8 @@ class GeminiLiveClient {
     this.turnHadTool = false;
     this.emotionUsed = false;
     this.stopped = true;
+    this.stopKeepalive();
+    this.pendingSegmentContext = "";
     clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     const socket = this.socket;
@@ -59,6 +66,46 @@ class GeminiLiveClient {
     if (notify) this.bus.emit("gemini.disconnected", { status: "offline" });
   }
   isConnected() { return this.ready && this.socket?.readyState === WebSocket.OPEN; }
+  // 活動環節切換：乾淨結束目前連線，用全新 session 重新連線（不續傳舊對話），連上後送出該環節提示。
+  switchSegment(segmentContext) {
+    const text = String(segmentContext || "").trim();
+    if (!this.config || this.stopped || !text) return false;
+    this.stopKeepalive();
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    const socket = this.socket;
+    this.socket = null;
+    socket?.close(1000, "segment switch");
+    this.resetSessionState();
+    this.resumptionHandle = "";
+    this.initialContextSent = false;
+    this.failures = 0;
+    this.suppressAudio = false;
+    this.pendingSegmentContext = text;
+    this.bus.emit("gemini.connection-lost", {});
+    this.connect(false);
+    return true;
+  }
+  startKeepalive() {
+    this.stopKeepalive();
+    this.keepaliveTimer = setInterval(() => {
+      if (this.isConnected() && !this.inputActive) this.send({ clientContent: { turns: [{ role: "user", parts: [{ text: " " }] }], turnComplete: false } });
+    }, KEEPALIVE_INTERVAL_MS);
+    this.keepaliveTimer?.unref?.(); // Node（測試）不要被這個計時器卡住；瀏覽器回傳數字，無此方法。
+  }
+  stopKeepalive() { clearInterval(this.keepaliveTimer); this.keepaliveTimer = null; }
+  resetSessionState() {
+    this.interactionStatus = "";
+    this.turnHadTool = false;
+    this.emotionUsed = false;
+    this.ready = false;
+    this.inputActive = false;
+    this.responsePending = false;
+    this.playbackPending = false;
+    this.goAway = false;
+    this.gestureUsed = false;
+    this.turnHadAudio = false;
+  }
   connect(reconnecting) {
     if (this.stopped || !this.config) return;
     this.bus.emit("gemini.status", { status: reconnecting ? "reconnecting" : "connecting" });
@@ -138,6 +185,9 @@ class GeminiLiveClient {
       this.failures = 0;
       if (!this.resumptionHandle) this.sendInitialContext(socket);
       this.bus.emit("gemini.connected", { model: GEMINI_LIVE_MODEL });
+      // 環節切換重連：初始情境已當成歷史送出（不會觸發回覆），這裡再送環節提示讓 Nami 開口。
+      if (this.pendingSegmentContext && this.sendText(this.pendingSegmentContext)) this.pendingSegmentContext = "";
+      this.startKeepalive();
     }
     const update = message.sessionResumptionUpdate;
     if (update?.resumable && update.newHandle) this.resumptionHandle = update.newHandle;
@@ -276,20 +326,18 @@ class GeminiLiveClient {
   }
   handleClose(socket, event) {
     if (socket !== this.socket || this.stopped) return;
-    this.interactionStatus = "";
-    this.turnHadTool = false;
-    this.emotionUsed = false;
-    this.ready = false;
+    this.stopKeepalive();
+    this.resetSessionState();
     this.socket = null;
-    this.inputActive = false;
-    this.responsePending = false;
-    this.playbackPending = false;
     this.suppressAudio = false;
-    this.goAway = false;
-    this.gestureUsed = false;
-    this.turnHadAudio = false;
     if (!this.resumptionHandle) this.initialContextSent = false;
     this.bus.emit("gemini.connection-lost", {});
+    // 閒置逾時是預期內的伺服器行為，不算連線失敗，也不消耗 3 次重試額度。
+    if (event.code === 1008 && /inactivity/i.test(event.reason || "")) {
+      this.bus.emit("gemini.status", { status: "reconnecting", retryIn: 500 });
+      this.reconnectTimer = setTimeout(() => this.connect(true), 500);
+      return;
+    }
     this.failures += 1;
     if (this.failures >= 3) { this.bus.emit("gemini.status", { status: "failed" }); this.bus.emit("gemini.error", new Error(`Gemini 連線已中斷（${event.code || "無狀態碼"}）。請檢查網路、模型與 API key。`)); return; }
     const delay = [1000, 2500, 5000][this.failures - 1];
