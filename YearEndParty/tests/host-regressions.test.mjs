@@ -643,3 +643,66 @@ test("leaving picture-in-picture moves the existing scene without stopping speec
   assert.equal(loops, 1);
   assert.equal(f.app.pipWindow, null);
 });
+
+test("a note sent while reconnecting is queued and delivered with the segment prompt", () => {
+  const f = fixture("stage.js"), acks = [];
+  f.app.peerLink.send = message => acks.push(message);
+  f.client.connect = () => {};
+  f.client.switchSegment("[環節切換] 抽獎");
+  f.app.handlePeerData({ type: "note", text: "得獎者：小明" });
+  assert.equal(acks.at(-1).status, "queued");
+  const next = { readyState: 1, send: raw => f.sent.push(JSON.parse(raw)), close() {} };
+  f.client.socket = next;
+  f.client.handleMessage(next, { setupComplete: {} });
+  assert.equal(f.sent.at(-1).clientContent.turns[0].parts[0].text, "[環節切換] 抽獎\n得獎者：小明");
+  assert.equal(f.client.pendingNotes.length, 0);
+  f.client.disconnect(false);
+});
+
+test("notes are acknowledged, rejected without a call, and flushed once idle", () => {
+  const f = fixture("stage.js"), acks = [];
+  f.app.peerLink.send = message => acks.push(message);
+  f.client.activityStart();
+  f.app.handlePeerData({ type: "note", text: "A" });
+  assert.equal(acks.at(-1).status, "queued");
+  f.client.activityEnd();
+  f.client.handleMessage(f.socket, { serverContent: { turnComplete: true } });
+  assert.equal(f.sent.at(-1).clientContent.turns[0].parts[0].text, "A");
+  f.app.handlePeerData({ type: "note", text: "B" });
+  assert.equal(acks.at(-1).status, "sent");
+  f.app.callActive = false;
+  f.app.handlePeerData({ type: "note", text: "C" });
+  assert.equal(acks.at(-1).status, "rejected");
+});
+
+test("remote restart only revives a call the stage has already started", () => {
+  const f = fixture("stage.js"), messages = [];
+  let starts = 0;
+  f.app.peerLink.send = message => messages.push(message);
+  f.app.startCall = () => starts++;
+  f.app.handlePeerData({ type: "restart" });
+  f.app.callActive = false;
+  f.app.handlePeerData({ type: "restart" });
+  assert.equal(starts, 1);
+  f.app.audioPlayer.getContext = () => null;
+  f.app.handlePeerData({ type: "restart" });
+  assert.equal(starts, 1);
+  assert.equal(messages.at(-1).type, "notice");
+});
+
+test("keepalive stays quiet while a reply is pending or something was sent recently", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_000_000 });
+  const sent = [];
+  const client = new shared.GeminiLiveClient({ on() {} });
+  Object.assign(client, { ready: true, socket: { readyState: 1, send: raw => sent.push(raw) }, lastSentAt: Date.now() });
+  client.startKeepalive();
+  t.mock.timers.tick(50000);
+  assert.equal(sent.length, 0);
+  client.responsePending = true;
+  t.mock.timers.tick(20000);
+  assert.equal(sent.length, 0);
+  client.responsePending = false;
+  t.mock.timers.tick(10000);
+  assert.equal(sent.length, 1);
+  client.stopKeepalive();
+});

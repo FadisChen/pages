@@ -7,8 +7,10 @@ import { GEMINI_LIVE_MODEL, buildSystemInstruction } from "./host-config.js";
 const WS_BASE = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 const AUDIO_OUTPUT_RATE = 24000;
 // Bidi 連線 120 秒沒有任何 client 訊息會被伺服器以 1008 關閉（PTT 模式下整段不說話就會發生），
-// 所以閒置時每 30 秒送一則不觸發回應的空 clientContent。
-const KEEPALIVE_INTERVAL_MS = 30000;
+// 所以超過 55 秒沒送任何訊息且目前閒置時，送一則不觸發回應的空 clientContent。
+// 這些空回合會併入下一輪，因此只在真的需要時送；55 秒也讓被節流成每分鐘一次的背景分頁來得及。
+const KEEPALIVE_CHECK_MS = 10000;
+const KEEPALIVE_IDLE_MS = 55000;
 const TOOL_REPLY_FALLBACK_MS = 2000; // toolCall 晚於 turnComplete 時的保底回傳
 // 除錯 log：DevTools console 以「[nami」過濾。s＝第幾條 WebSocket、t＝該 socket 第幾輪。不記錄音訊內容與 API key。
 function describeOutgoing(message) {
@@ -65,7 +67,9 @@ class GeminiLiveClient {
     this.socketSeq = 0;
     this.turnSeq = 0;
     this.audioLogged = false;
-    bus.on("audio.drained", () => { this.playbackPending = false; this.reconnectWhenIdle(); });
+    this.lastSentAt = 0;
+    this.pendingNotes = []; // 尚未送進 Gemini 的現場備註；跨重連與重啟保留
+    bus.on("audio.drained", () => { this.playbackPending = false; this.flushNotes(); this.reconnectWhenIdle(); });
   }
   start(config) {
     this.disconnect(false);
@@ -124,8 +128,10 @@ class GeminiLiveClient {
   startKeepalive() {
     this.stopKeepalive();
     this.keepaliveTimer = setInterval(() => {
-      if (this.isConnected() && !this.inputActive) this.send({ clientContent: { turns: [{ role: "user", parts: [{ text: " " }] }], turnComplete: false } });
-    }, KEEPALIVE_INTERVAL_MS);
+      if (!this.isConnected() || this.inputActive || this.responsePending || this.playbackPending) return;
+      if (Date.now() - this.lastSentAt < KEEPALIVE_IDLE_MS) return;
+      this.send({ clientContent: { turns: [{ role: "user", parts: [{ text: " " }] }], turnComplete: false } });
+    }, KEEPALIVE_CHECK_MS);
     this.keepaliveTimer?.unref?.(); // Node（測試）不要被這個計時器卡住；瀏覽器回傳數字，無此方法。
   }
   stopKeepalive() { clearInterval(this.keepaliveTimer); this.keepaliveTimer = null; }
@@ -211,6 +217,19 @@ class GeminiLiveClient {
     this.replied = false;
     return true;
   }
+  // 現場備註不能默默丟掉（例如得獎名單）：送不出去就排隊，連線恢復且閒置時補送。
+  sendNote(text) {
+    const note = String(text || "").trim();
+    if (!note || this.stopped) return "rejected";
+    if (this.sendText(note)) return "sent";
+    this.pendingNotes.push(note);
+    return "queued";
+  }
+  clearNotes() { this.pendingNotes = []; }
+  flushNotes() {
+    if (!this.pendingNotes.length || this.pendingSegmentContext || this.responsePending || this.playbackPending) return;
+    if (this.sendText(this.pendingNotes.join("\n"))) this.pendingNotes = [];
+  }
   sendAudioNow(bytes) { this.send({ realtimeInput: { audio: { mimeType: "audio/pcm;rate=16000", data: bytesToBase64(bytes) } } }); }
   log(text) {
     if (typeof window === "undefined") return; // Node 測試不輸出
@@ -221,6 +240,7 @@ class GeminiLiveClient {
     const note = describeOutgoing(message);
     if (note) this.log(`→ ${note}`);
     this.socket.send(JSON.stringify(message));
+    this.lastSentAt = Date.now();
   }
   async handleRawMessage(socket, raw) {
     if (socket !== this.socket) return;
@@ -242,7 +262,10 @@ class GeminiLiveClient {
       if (!this.resumptionHandle) this.sendInitialContext(socket);
       this.bus.emit("gemini.connected", { model: GEMINI_LIVE_MODEL });
       // 環節切換重連：初始情境已當成歷史送出（不會觸發回覆），這裡再送環節提示讓 Nami 開口。
-      if (this.pendingSegmentContext && this.sendText(this.pendingSegmentContext)) this.pendingSegmentContext = "";
+      // 排隊中的備註併在同一輪，避免後送的訊息打斷前一段回覆。
+      const opening = [this.pendingSegmentContext, ...this.pendingNotes].filter(Boolean).join("\n");
+      if (opening && this.sendText(opening)) { this.pendingSegmentContext = ""; this.pendingNotes = []; }
+      this.lastSentAt = Date.now();
       this.startKeepalive();
     }
     const update = message.sessionResumptionUpdate;
@@ -311,6 +334,7 @@ class GeminiLiveClient {
       this.bus.emit("gemini.turn-complete", {});
     }
     if (message.goAway) this.goAway = true;
+    this.flushNotes();
     this.reconnectWhenIdle();
   }
   reconnectWhenIdle() {

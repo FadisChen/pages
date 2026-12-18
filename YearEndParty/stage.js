@@ -20,6 +20,8 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
   "use strict";
 
   const SETTINGS_KEY = "year-end-party.stage.settings.v1";
+  const ROOM_KEY = "year-end-party.stage.room"; // 只存 sessionStorage：同一分頁重新整理沿用房號
+  const ROOM_RETRY_LIMIT = 5;
   const STATE_COPY = Object.freeze({ idle: "等待遙控端下指令", listening: "正在聽工作人員說話", thinking: "讓我想一下", speaking: "主持詞正在變成表情", interrupted: "收到，請繼續說" });
   const DEFAULT_USER_SETTINGS = Object.freeze({ voice: DEFAULT_VOICE, userSystemPrompt: DEFAULT_USER_SYSTEM_PROMPT, apiKey: "" });
 
@@ -29,21 +31,40 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       this.peer = null;
       this.roomCode = "";
       this.dataConn = null;
+      this.savedRoom = "";
+      this.roomRetries = 0;
+      this.closing = false;
     }
     start() {
-      this.roomCode = randomRoomCode();
+      try { this.savedRoom = sessionStorage.getItem(ROOM_KEY) || ""; } catch (_) { this.savedRoom = ""; }
+      this.roomCode = this.savedRoom || randomRoomCode();
       this.openPeer(this.roomCode);
+    }
+    destroy() {
+      this.closing = true;
+      try { this.peer?.destroy(); } catch (_) { /* already destroyed */ }
     }
     openPeer(id) {
       const peer = createPeer(id);
       this.peer = peer;
-      peer.on("open", (peerId) => { this.roomCode = peerId; this.bus.emit("peerlink.ready", { roomCode: peerId }); });
+      peer.on("open", (peerId) => {
+        this.roomCode = peerId;
+        this.roomRetries = 0;
+        try { sessionStorage.setItem(ROOM_KEY, peerId); } catch (_) { /* storage may be blocked */ }
+        this.bus.emit("peerlink.ready", { roomCode: peerId });
+      });
       peer.on("connection", (conn) => this.attachDataConnection(conn));
       peer.on("error", (error) => {
-        if (error?.type === "unavailable-id") { try { peer.destroy(); } catch (_) {} this.openPeer(randomRoomCode()); return; }
+        if (error?.type === "unavailable-id") {
+          try { peer.destroy(); } catch (_) {}
+          // 重新整理後，broker 可能還沒釋放原房號：先等一下再試，手機才不用重掃。
+          if (id === this.savedRoom && this.roomRetries++ < ROOM_RETRY_LIMIT) setTimeout(() => this.openPeer(id), 2000);
+          else this.openPeer(randomRoomCode());
+          return;
+        }
         this.bus.emit("peerlink.error", error instanceof Error ? error : new Error(String(error?.message || error)));
       });
-      peer.on("disconnected", () => { this.bus.emit("peerlink.status", { status: "reconnecting" }); if (!peer.destroyed) peer.reconnect(); });
+      peer.on("disconnected", () => { if (this.closing) return; this.bus.emit("peerlink.status", { status: "reconnecting" }); if (!peer.destroyed) peer.reconnect(); });
     }
     attachDataConnection(conn) {
       const previous = this.dataConn;
@@ -94,7 +115,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       document.addEventListener("visibilitychange", () => {
         if (!document.hidden && this.callActive) this.audioPlayer.ensureContext().catch((error) => this.showError(`AudioContext 無法恢復：${error.message}`));
       });
-      window.addEventListener("pagehide", () => { this.pipWindow?.close(); this.gemini.disconnect(false); this.audioPlayer.close(); this.avatar.dispose(); });
+      window.addEventListener("pagehide", () => { this.pipWindow?.close(); this.peerLink.destroy(); this.gemini.disconnect(false); this.audioPlayer.close(); this.avatar.dispose(); });
       this.startRenderLoop();
       this.showConfigPromise = this.loadActivityConfig();
     }
@@ -159,7 +180,21 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
         return;
       }
       if (message.type === "segment") { const segment = resolveSegment(this.showConfig, message.id); if (segment) this.activateSegment(segment); return; }
-      if (message.type === "note") { const text = String(message.text || "").trim(); if (text && this.gemini.sendText(text)) this.stateMachine.toThinking(); }
+      if (message.type === "note") { this.deliverNote(message.text); return; }
+      if (message.type === "restart") this.restartCall();
+    }
+    deliverNote(raw) {
+      const text = String(raw || "").trim();
+      if (!text) return;
+      const status = this.callActive ? this.gemini.sendNote(text) : "rejected";
+      if (status === "sent") this.stateMachine.toThinking();
+      this.peerLink.send({ type: "note-ack", status, text });
+    }
+    restartCall() {
+      if (this.callActive) return;
+      // 沒有使用者手勢不能建立 AudioContext，所以只能重啟「曾在投影端按過開始」的通話。
+      if (!this.audioPlayer.getContext()) { this.peerLink.send({ type: "notice", text: "請先在投影端按一次「開始對話」。" }); return; }
+      this.startCall();
     }
     startPtt() {
       if (this.pttActive) return;
@@ -250,6 +285,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       }
     }
     async endCall() {
+      this.gemini.clearNotes();
       await this.abortCall();
     }
     async abortCall() {

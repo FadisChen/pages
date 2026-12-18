@@ -521,7 +521,7 @@ sequenceDiagram
     S-->>O: 雙方 DataConnection "open"
     Note over S,O: 之後全部走 P2P DataChannel，不再經過 Broker
         </pre>
-        <figcaption>房號被占用時 stage.js 會自動換號重開；斷線後雙方各自呼叫 peer.reconnect() 自動重連。</figcaption>
+        <figcaption>同一分頁重新整理沿用原房號（仍被占用才換號），手機斷線會自動重連；斷線後雙方各自呼叫 peer.reconnect() 自動重連。</figcaption>
       </figure>
 
       <h3><span class="n">2.2</span>為什麼音訊也走 DataChannel，不開 MediaStream</h3>
@@ -568,6 +568,9 @@ sequenceDiagram
             <tr><td><span class="tag stage">stage → operator</span></td><td><code>transcript</code></td><td><code>{role,text}</code></td><td>使用者／模型逐字稿（部分更新）</td></tr>
             <tr><td><span class="tag stage">stage → operator</span></td><td><code>turn-complete</code></td><td>–</td><td>清除本輪逐字稿合併狀態</td></tr>
             <tr><td><span class="tag stage">stage → operator</span></td><td><code>segment-ack</code></td><td><code>{id}</code></td><td>確認環節已套用</td></tr>
+            <tr><td><span class="tag stage">stage → operator</span></td><td><code>note-ack</code></td><td><code>{status,text}</code></td><td>備註 sent／queued（重連後補送）／rejected</td></tr>
+            <tr><td><span class="tag stage">stage → operator</span></td><td><code>notice</code></td><td><code>{text}</code></td><td>顯示給工作人員的提示</td></tr>
+            <tr><td><span class="tag">operator → stage</span></td><td><code>restart</code></td><td>–</td><td>通話失敗結束後重新開始</td></tr>
           </tbody>
         </table>
       </div>
