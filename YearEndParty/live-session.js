@@ -224,10 +224,10 @@ class GeminiLiveClient {
     return true;
   }
   // 現場備註不能默默丟掉（例如得獎名單）：送不出去就排隊，連線恢復且閒置時補送。
-  sendNote(text) {
+  sendNote(text, { remember = true } = {}) {
     const note = String(text || "").trim();
     if (!note || this.stopped) return "rejected";
-    this.remember("note", note);
+    if (remember) this.remember("note", note);
     if (this.sendText(note)) return "sent";
     this.pendingNotes.push(note);
     return "queued";

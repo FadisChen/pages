@@ -180,7 +180,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
         return;
       }
       if (message.type === "segment") { const segment = resolveSegment(this.showConfig, message.id); if (segment) this.activateSegment(segment); return; }
-      if (message.type === "note") { this.deliverNote(message.text); return; }
+      if (message.type === "note") { this.deliverNote(message.text, message.quick); return; }
       if (message.type === "stop") { this.stopSpeaking(); return; }
       if (message.type === "restart") this.restartCall();
     }
@@ -192,10 +192,10 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       this.resetEmotion();
       this.stateMachine.toListening();
     }
-    deliverNote(raw) {
+    deliverNote(raw, quick = false) {
       const text = String(raw || "").trim();
       if (!text) return;
-      const status = this.callActive ? this.gemini.sendNote(text) : "rejected";
+      const status = this.callActive ? this.gemini.sendNote(text, { remember: !quick }) : "rejected";
       if (status === "sent") this.stateMachine.toThinking();
       this.peerLink.send({ type: "note-ack", status, text });
     }

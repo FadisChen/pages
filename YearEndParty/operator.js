@@ -12,7 +12,7 @@ import { normalizeShowConfig } from "./show-config.js";
 
   const STATE_LABELS = Object.freeze({ idle: "待機中", listening: "聆聽中", thinking: "思考中", speaking: "主持中", interrupted: "被打斷" });
   const MAX_RETRIES = 8;
-  const NOTE_STATUS = Object.freeze({ sent: "備註已送給 Nami。", queued: "Nami 重新連線中，備註已排隊，恢復後自動送出。", rejected: "備註沒有送出：投影端尚未開始對話。" });
+  const NOTE_STATUS = Object.freeze({ queued: "Nami 重新連線中，備註已排隊，恢復後自動送出。", rejected: "備註沒有送出：投影端尚未開始對話。" });
   const CONNECTION_LABELS = Object.freeze({ connected: "Gemini 已連線", connecting: "Gemini 連線中…", reconnecting: "Gemini 重新連線中…", failed: "Gemini 連線失敗", offline: "Gemini 尚未連線" });
 
   class OperatorApp {
@@ -65,7 +65,7 @@ import { normalizeShowConfig } from "./show-config.js";
         button.className = "quick-button";
         button.textContent = note.label;
         button.disabled = true;
-        button.addEventListener("click", () => this.deliverNote(note.text));
+        button.addEventListener("click", () => this.deliverNote(note.text, true));
         this.ui.quickGrid.append(button);
       }
     }
@@ -207,7 +207,7 @@ import { normalizeShowConfig } from "./show-config.js";
       if (message.type === "segment-ack") { this.markSegmentActive(message.id); return; }
       if (message.type === "note-ack") {
         if (message.status === "rejected" && !this.ui.noteInput.value) this.ui.noteInput.value = message.text || "";
-        this.showError(NOTE_STATUS[message.status] || message.status);
+        if (NOTE_STATUS[message.status]) this.showError(NOTE_STATUS[message.status]); // 成功不跳 toast，避免蓋住輸入區
         return;
       }
       if (message.type === "notice") this.showError(message.text);
@@ -245,10 +245,11 @@ import { normalizeShowConfig } from "./show-config.js";
       this.deliverNote(text);
       this.ui.noteInput.value = "";
     }
-    deliverNote(text) {
+    deliverNote(text, quick = false) {
       if (!this.canSendNote() || this.pttActive) return;
-      console.log("[nami] operator → stage", { type: "note", text });
-      this.dataConn.send({ type: "note", text });
+      const message = { type: "note", text, ...(quick && { quick: true }) }; // 快捷台詞不列入本場紀錄
+      console.log("[nami] operator → stage", message);
+      this.dataConn.send(message);
     }
     setConnected(connected) {
       this.ui.pairPanel.hidden = connected;

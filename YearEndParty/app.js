@@ -286,8 +286,12 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
     sendText() {
       const text = this.ui.textInput.value.trim();
       if (!text) return;
-      if (!this.callActive || !this.gemini.isConnected()) { this.showError("請先開始對話並等待 Gemini 連線完成。", true); return; }
-      if (this.gemini.sendText(text)) { this.transcript.add("user", text); this.ui.textInput.value = ""; this.stateMachine.toThinking(); }
+      const status = this.callActive ? this.gemini.sendNote(text) : "rejected";
+      if (status === "rejected") { this.showError("請先開始對話，再送出文字。", true); return; }
+      this.transcript.add("user", text);
+      this.ui.textInput.value = "";
+      if (status === "sent") this.stateMachine.toThinking();
+      else this.addSystem("Nami 重新連線中，文字已排隊，恢復後自動送出。", false);
     }
     setEmotion(emotion) {
       if (!EMOTIONS.includes(emotion)) return;

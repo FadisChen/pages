@@ -721,10 +721,11 @@ test("a new segment session recalls earlier segments and notes without repeating
   f.client.switchSegment("[環節切換] 抽獎", "抽獎");
   assert.deepEqual(open(), ["環境資訊", "[環節切換] 抽獎"]);
   f.client.sendNote("得獎者：小明");
+  f.app.handlePeerData({ type: "note", text: "快捷暖場", quick: true });
   f.client.switchSegment("[環節切換] 尾聲", "尾聲");
   const [context, opening] = open();
   assert.match(context, /進行過環節：抽獎\n- 現場備註：得獎者：小明/);
-  assert.doesNotMatch(context, /尾聲/);
+  assert.doesNotMatch(context, /尾聲|快捷暖場/);
   assert.equal(opening, "[環節切換] 尾聲");
   f.client.clearMemory();
   assert.equal(f.client.recap(), "");
