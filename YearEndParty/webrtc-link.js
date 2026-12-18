@@ -33,11 +33,12 @@ const SEGMENTS = DEFAULT_SHOW_CONFIG.segments;
 //   { type: "audio", bytes: Uint8Array }      16 kHz mono PCM16 LE，每包最多 640 bytes
 //   { type: "segment", id: "lucky_draw" }       切換 Rundown 環節
 //   { type: "note", text: "..." }               現場備註／文字訊息
+//   { type: "stop" }                            立即停止 Nami 目前這段話
 //   { type: "restart" }                         通話失敗結束後，請投影端重新開始
 //
 // stage → operator 的訊息：
 //   { type: "status", state: "idle"|"listening"|"thinking"|"speaking"|"interrupted" }
-//   { type: "connection", status: "connected"|"connecting"|"reconnecting"|"failed"|"offline" }
+//   { type: "connection", status: "connected"|"connecting"|"reconnecting"|"failed"|"offline", retryIn?: 毫秒 }
 //   { type: "transcript", role: "user"|"model", text: "..." }
 //   { type: "turn-complete" }                 清除本輪逐字稿合併狀態
 //   { type: "segment-ack", id: "lucky_draw" }   確認環節已套用

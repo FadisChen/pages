@@ -141,9 +141,9 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       this.bus.on("avatar.ready", () => { this.ui.modelStatus.textContent = "VRM / READY"; });
       this.bus.on("avatar.error", (error) => { this.ui.modelStatus.textContent = "VRM / ERROR"; this.showError(`VRM 載入失敗：${error.message || error}`, true); });
 
-      this.bus.on("gemini.status", ({ status }) => {
+      this.bus.on("gemini.status", ({ status, retryIn }) => {
         if (status === "failed" && this.callActive) this.abortCall();
-        this.setConnectionStatus(status);
+        this.setConnectionStatus(status, retryIn);
       });
       this.bus.on("gemini.connected", ({ model }) => { this.setConnectionStatus("connected"); this.stateMachine.toListening(); this.showToast(`已連上 ${model.replace("-preview", "")}。`); });
       this.bus.on("gemini.disconnected", () => this.setConnectionStatus("offline"));
@@ -181,7 +181,16 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       }
       if (message.type === "segment") { const segment = resolveSegment(this.showConfig, message.id); if (segment) this.activateSegment(segment); return; }
       if (message.type === "note") { this.deliverNote(message.text); return; }
+      if (message.type === "stop") { this.stopSpeaking(); return; }
       if (message.type === "restart") this.restartCall();
+    }
+    stopSpeaking() {
+      if (!this.callActive) return;
+      this.gemini.stopSpeaking();
+      this.audioPlayer.stop();
+      this.lipSync.reset();
+      this.resetEmotion();
+      this.stateMachine.toListening();
     }
     deliverNote(raw) {
       const text = String(raw || "").trim();
@@ -220,7 +229,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
     }
     sendRundownSync() {
       if (!this.showConfigReady) return;
-      this.peerLink.send({ type: "rundown-sync", schemaVersion: this.showConfig.schemaVersion, segments: this.showConfig.segments, currentId: this.currentSegmentId });
+      this.peerLink.send({ type: "rundown-sync", schemaVersion: this.showConfig.schemaVersion, segments: this.showConfig.segments, quickNotes: this.showConfig.quickNotes, currentId: this.currentSegmentId });
     }
     applySettings() {
       ensureVoiceOption(this.ui.voice, this.settings.voice);
@@ -391,11 +400,11 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       this.ui.callButtonIcon.textContent = active ? "×" : "◉";
       this.ui.callButtonLabel.textContent = label;
     }
-    setConnectionStatus(status) {
+    setConnectionStatus(status, retryIn) {
       const label = { connected: "CONNECTED", connecting: "CONNECTING", reconnecting: "RECONNECTING", failed: "FAILED", offline: "OFFLINE" }[status] || String(status).toUpperCase();
       this.ui.connectionBadge.textContent = label;
       this.ui.connectionBadge.dataset.status = status;
-      this.peerLink.send({ type: "connection", status });
+      this.peerLink.send({ type: "connection", status, retryIn });
     }
     setPeerStatus(connected) {
       this.ui.peerBadge.textContent = connected ? "遙控端已連線" : "等待遙控端連線";

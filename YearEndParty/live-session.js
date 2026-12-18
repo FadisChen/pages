@@ -236,6 +236,13 @@ class GeminiLiveClient {
     this.history.push({ type, text: String(text).slice(0, HISTORY_ENTRY_CHARS) });
     if (this.history.length > HISTORY_MAX_ENTRIES) this.history.shift();
   }
+  // 現場喊停：這一輪剩下的語音與逐字稿丟棄，晚到的 tool 結果也不得讓模型接著講。
+  stopSpeaking() {
+    if (this.responsePending) { this.suppressAudio = true; this.replied = true; }
+    this.playbackPending = false;
+    this.gestureUsed = false;
+    this.emotionUsed = false;
+  }
   clearMemory() { this.pendingNotes = []; this.history = []; }
   recap() {
     let entries = [...this.history];

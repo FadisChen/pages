@@ -730,3 +730,28 @@ test("a new segment session recalls earlier segments and notes without repeating
   assert.equal(f.client.recap(), "");
   f.client.disconnect(false);
 });
+
+test("stop silences the rest of the reply and late tool calls, then the next note speaks", () => {
+  const f = fixture("stage.js");
+  f.client.sendText("環節提示");
+  f.client.handleMessage(f.socket, { serverContent: audio });
+  f.app.handlePeerData({ type: "stop" });
+  assert.equal(f.stops(), 1);
+  const played = f.played.length;
+  f.client.handleMessage(f.socket, { serverContent: audio });
+  f.client.handleMessage(f.socket, { toolCall });
+  f.client.handleMessage(f.socket, { serverContent: { turnComplete: true } });
+  assert.equal(f.played.length, played);
+  assert.equal(f.sent.at(-1).toolResponse.functionResponses[0].scheduling, "SILENT");
+  f.app.handlePeerData({ type: "note", text: "繼續" });
+  f.client.handleMessage(f.socket, { serverContent: audio });
+  assert.ok(f.played.length > played);
+});
+
+test("quick notes are validated and optional", () => {
+  const segments = [{ id: "a", label: "A", context: "a" }];
+  assert.deepEqual(shared.normalizeShowConfig({ schemaVersion: 1, segments }).quickNotes, []);
+  assert.throws(() => shared.normalizeShowConfig({ schemaVersion: 1, segments, quickNotes: [{ label: "x" }] }), /快捷台詞/);
+  const config = JSON.parse(readFileSync(new URL("config/show-config.json", root), "utf8"));
+  assert.equal(shared.normalizeShowConfig(config).quickNotes.length, 3);
+});

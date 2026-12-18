@@ -26,6 +26,7 @@ import { normalizeShowConfig } from "./show-config.js";
       this.reconnectRoom = ""; // 配對成功過的房號；非主動離線時自動重連
       this.retries = 0;
       this.retryTimer = null;
+      this.countdownTimer = null;
       this.mic = new MicrophoneInput(null, { emit: (type, data) => {
         if (type === "audio.input-level") this.ui.levelBar.style.width = `${Math.round(data.level * 100)}%`;
       } });
@@ -56,10 +57,32 @@ import { normalizeShowConfig } from "./show-config.js";
         container.append(button);
       }
     }
+    buildQuickButtons(notes) {
+      this.ui.quickGrid.innerHTML = "";
+      for (const note of notes) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "quick-button";
+        button.textContent = note.label;
+        button.disabled = true;
+        button.addEventListener("click", () => this.deliverNote(note.text));
+        this.ui.quickGrid.append(button);
+      }
+    }
+    showConnection(status, retryIn) {
+      clearInterval(this.countdownTimer);
+      this.ui.connectionLabel.textContent = CONNECTION_LABELS[status] || status;
+      if (status !== "reconnecting" || !retryIn) return;
+      let seconds = Math.ceil(retryIn / 1000);
+      const render = () => { this.ui.connectionLabel.textContent = seconds > 0 ? `Gemini 重新連線中，約 ${seconds} 秒` : CONNECTION_LABELS.reconnecting; };
+      render();
+      this.countdownTimer = setInterval(() => { seconds -= 1; render(); if (seconds <= 0) clearInterval(this.countdownTimer); }, 1000);
+    }
     bindEvents() {
       this.ui.connectForm.addEventListener("submit", (event) => { event.preventDefault(); this.retries = 0; this.connect(); });
       this.ui.restartButton.addEventListener("click", () => { if (this.dataConn?.open) this.dataConn.send({ type: "restart" }); });
       this.ui.disconnectButton.addEventListener("click", () => this.teardown("已離線，隨時可以重新連線。"));
+      this.ui.stopButton.addEventListener("click", () => { if (this.dataConn?.open) this.dataConn.send({ type: "stop" }); });
       this.ui.noteForm.addEventListener("submit", (event) => { event.preventDefault(); this.sendNote(); });
       this.bindPtt();
       window.addEventListener("blur", () => this.stopPtt());
@@ -154,20 +177,22 @@ import { normalizeShowConfig } from "./show-config.js";
       if (message.type === "connection") {
         this.geminiStatus = message.status;
         if (message.status !== "connected") this.stopPtt();
-        this.ui.connectionLabel.textContent = CONNECTION_LABELS[message.status] || message.status;
+        this.showConnection(message.status, message.retryIn);
         this.updateControls();
         return;
       }
       if (message.type === "rundown-sync") {
         try {
-          const config = normalizeShowConfig({ schemaVersion: message.schemaVersion, segments: message.segments });
+          const config = normalizeShowConfig({ schemaVersion: message.schemaVersion, segments: message.segments, quickNotes: message.quickNotes });
           this.showConfig = config;
           this.buildSegmentButtons(config.segments);
+          this.buildQuickButtons(config.quickNotes);
           this.markSegmentActive(message.currentId || "");
           this.updateControls();
         } catch (error) {
           this.showConfig = null;
           this.buildSegmentButtons([]);
+          this.buildQuickButtons([]);
           this.updateControls();
           this.showError(`投影端活動設定無效：${error.message}`);
         }
@@ -212,13 +237,18 @@ import { normalizeShowConfig } from "./show-config.js";
     markSegmentActive(id) {
       this.currentSegmentId = id;
       for (const button of this.ui.segmentGrid.querySelectorAll("button")) button.classList.toggle("is-active", button.dataset.segment === id);
+      this.ui.currentSegmentLabel.textContent = this.showConfig?.segments.find((segment) => segment.id === id)?.label || "未開始";
     }
     sendNote() {
       const text = this.ui.noteInput.value.trim();
       if (!text || !this.canSendNote() || this.pttActive) return;
+      this.deliverNote(text);
+      this.ui.noteInput.value = "";
+    }
+    deliverNote(text) {
+      if (!this.canSendNote() || this.pttActive) return;
       console.log("[nami] operator → stage", { type: "note", text });
       this.dataConn.send({ type: "note", text });
-      this.ui.noteInput.value = "";
     }
     setConnected(connected) {
       this.ui.pairPanel.hidden = connected;
@@ -236,6 +266,8 @@ import { normalizeShowConfig } from "./show-config.js";
       this.ui.pttButton.disabled = !ready;
       for (const button of this.ui.segmentGrid.querySelectorAll("button")) button.disabled = !ready;
       this.ui.noteInput.disabled = !this.canSendNote();
+      for (const button of this.ui.quickGrid.querySelectorAll("button")) button.disabled = !this.canSendNote();
+      this.ui.stopButton.disabled = !ready;
       this.ui.restartButton.hidden = !(this.dataConn?.open && ["failed", "offline"].includes(this.geminiStatus));
     }
     teardown(message, { retry = false } = {}) {
@@ -249,6 +281,8 @@ import { normalizeShowConfig } from "./show-config.js";
       this.peer = null;
       this.showConfig = null;
       this.buildSegmentButtons([]);
+      this.buildQuickButtons([]);
+      this.markSegmentActive("");
       try { conn?.close(); } catch (_) {}
       try { peer?.destroy(); } catch (_) {}
       if (!retrying) {
@@ -257,7 +291,7 @@ import { normalizeShowConfig } from "./show-config.js";
         this.retries = 0;
       }
       this.geminiStatus = "offline";
-      this.ui.connectionLabel.textContent = CONNECTION_LABELS.offline;
+      this.showConnection("offline");
       this.ui.levelBar.style.width = "0%";
       this.setConnected(false);
       if (message) this.showError(message);
@@ -283,7 +317,7 @@ import { normalizeShowConfig } from "./show-config.js";
       pairPanel: byId("pairPanel"), connectForm: byId("connectForm"), roomInput: byId("roomInput"), connectButton: byId("connectButton"),
       controlPanel: byId("controlPanel"), disconnectButton: byId("disconnectButton"), restartButton: byId("restartButton"),
       stateLabel: byId("stateLabel"), connectionLabel: byId("connectionLabel"),
-      segmentGrid: byId("segmentGrid"),
+      segmentGrid: byId("segmentGrid"), quickGrid: byId("quickGrid"), stopButton: byId("stopButton"), currentSegmentLabel: byId("currentSegmentLabel"),
       pttButton: byId("pttButton"), pttLabel: byId("pttLabel"), levelBar: byId("levelBar"),
       noteForm: byId("noteForm"), noteInput: byId("noteInput"),
       lastHeard: byId("lastHeard"), lastReply: byId("lastReply"),

@@ -29,6 +29,7 @@
     <section class="op-panel" id="controlPanel" hidden aria-label="主持控制">
       <div class="op-status-row">
         <span class="op-state-pill" id="stateLabel">待機中</span>
+        <span class="op-current-segment">環節：<b id="currentSegmentLabel">未開始</b></span>
         <button type="button" id="disconnectButton" class="op-link-button">離線</button>
       </div>
 
@@ -38,6 +39,7 @@
         <span id="pttLabel">按住說話</span>
       </button>
       <div class="op-level-track"><i id="levelBar"></i></div>
+      <button type="button" id="stopButton" class="op-stop-button" disabled>停止 Nami</button>
       <p class="op-hint">按住＝把麥克風送給 Nami 聽；放開＝結束這一輪、輪到 Nami 開口回應。</p>
       <div aria-live="polite">
         <p class="op-hint">Nami 聽到：<span id="lastHeard">尚未收音</span></p>
@@ -49,9 +51,11 @@
         <div class="op-segment-grid" id="segmentGrid"></div>
       </div>
 
+      <div class="op-quick-grid" id="quickGrid"></div>
+
       <form id="noteForm" class="op-note-form">
         <label class="sr-only" for="noteInput">現場備註／文字訊息</label>
-        <input id="noteInput" type="text" placeholder="現場備註／文字訊息……" autocomplete="off" disabled>
+        <textarea id="noteInput" rows="3" maxlength="2000" placeholder="現場備註／得獎名單（可多行貼上）……" autocomplete="off" disabled></textarea>
         <button type="submit" class="op-link-button">送出</button>
       </form>
     </section>
