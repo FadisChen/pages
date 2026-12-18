@@ -12,15 +12,17 @@ for (const name of ["live-session.js", "audio-player.js", "microphone.js", "host
   Object.assign(shared, await import(new URL(name, root)));
 }
 
+const stripImports = source => source.replace(/^import[\s\S]*?;\r?\n/gm, "");
 // Exercise the page's real event wiring without loading Three.js or creating a VRM.
 function loadPage(name, extra = {}) {
-  let source = readFileSync(new URL(name, root), "utf8").replace(/^import[\s\S]*?;\r?\n/gm, "");
+  const scene = stripImports(readFileSync(new URL("avatar-scene.js", root), "utf8")).replace(/^export .*$/m, "");
+  let source = stripImports(readFileSync(new URL(name, root), "utf8"));
   source = source.replace(/  if \(document.readyState[\s\S]*$/, "globalThis.page = { App, EventBus, GeminiLiveClient, GeminiAudioPlayer, VRMAvatarController };\n})();");
   const context = vm.createContext({ ...emotions, ...gestures, ...transcript, ...shared,
     document: { addEventListener() {} }, window: { addEventListener() {} }, WebSocket: { OPEN: 1 },
     setTimeout, clearTimeout, performance, Uint8Array, ArrayBuffer, DataView, atob, btoa, ...extra,
   });
-  vm.runInContext(source, context, { filename: name });
+  vm.runInContext(scene + source, context, { filename: name });
   return context.page;
 }
 

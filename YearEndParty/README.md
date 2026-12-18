@@ -71,6 +71,7 @@ YearEndParty/
 ├── PLAN.md              第一版設計紀錄
 ├── README.md             本檔案
 │
+├── avatar-scene.js       單機與投影端共用的 VRM 舞台、Lip Sync 與狀態機
 ├── index.html/app.js/styles.css      單機測試模式
 ├── stage.html/stage.js/stage.css     投影端
 ├── operator.html/operator.js/operator.css   手機遙控端
