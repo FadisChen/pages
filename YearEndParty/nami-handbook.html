@@ -488,7 +488,8 @@ graph LR
             <tr><td><code>avatar-gestures.js</code></td><td><code>play_avatar_gesture</code> 工具定義、程序化動作曲線、播放佇列 <code>AvatarGesturePlayer</code>（10 種動作）。</td></tr>
             <tr><td><code>audio-player.js</code></td><td>PCM 播放排程、抖動緩衝、供 LipSync 用的 <code>AnalyserNode</code>。</td></tr>
             <tr><td><code>microphone.js</code> / <code>pcm-capture.worklet.js</code></td><td>單機與手機共用的收音生命週期；音訊執行緒上切 20ms 封包、處理按住/放開起訖。</td></tr>
-            <tr><td><code>stage.js</code></td><td>VRM 渲染、表情/動作套用、LipSync、狀態機、浮動視窗，是最大的整合層。</td></tr>
+            <tr><td><code>avatar-scene.js</code></td><td>單機與投影端共用：VRM 渲染、表情/動作套用、LipSync、狀態機。</td></tr>
+            <tr><td><code>stage.js</code></td><td>投影端整合層：配對、Gemini 事件接線、浮動視窗。</td></tr>
           </tbody>
         </table>
       </div>
@@ -520,7 +521,7 @@ sequenceDiagram
     S-->>O: 雙方 DataConnection "open"
     Note over S,O: 之後全部走 P2P DataChannel，不再經過 Broker
         </pre>
-        <figcaption>房號被占用時 stage.js 會自動換號重開；斷線後雙方各自呼叫 peer.reconnect() 自動重連。</figcaption>
+        <figcaption>同一分頁重新整理沿用原房號（仍被占用才換號），手機斷線會自動重連；斷線後雙方各自呼叫 peer.reconnect() 自動重連。</figcaption>
       </figure>
 
       <h3><span class="n">2.2</span>為什麼音訊也走 DataChannel，不開 MediaStream</h3>
@@ -567,6 +568,10 @@ sequenceDiagram
             <tr><td><span class="tag stage">stage → operator</span></td><td><code>transcript</code></td><td><code>{role,text}</code></td><td>使用者／模型逐字稿（部分更新）</td></tr>
             <tr><td><span class="tag stage">stage → operator</span></td><td><code>turn-complete</code></td><td>–</td><td>清除本輪逐字稿合併狀態</td></tr>
             <tr><td><span class="tag stage">stage → operator</span></td><td><code>segment-ack</code></td><td><code>{id}</code></td><td>確認環節已套用</td></tr>
+            <tr><td><span class="tag stage">stage → operator</span></td><td><code>note-ack</code></td><td><code>{status,text}</code></td><td>備註 sent／queued（重連後補送）／rejected</td></tr>
+            <tr><td><span class="tag stage">stage → operator</span></td><td><code>notice</code></td><td><code>{text}</code></td><td>顯示給工作人員的提示</td></tr>
+            <tr><td><span class="tag">operator → stage</span></td><td><code>restart</code></td><td>–</td><td>通話失敗結束後重新開始</td></tr>
+            <tr><td><span class="tag">operator → stage</span></td><td><code>stop</code></td><td>–</td><td>立即停止目前這段話</td></tr>
           </tbody>
         </table>
       </div>
@@ -718,7 +723,7 @@ sequenceDiagram
 
     <section id="s5">
       <div class="sec-head"><span class="sec-num">05</span><h2>Avatar：VRM 怎麼「做出」表情與動作</h2></div>
-      <p class="lede">工具呼叫只丟出一個字串（<code class="inline">"happy"</code>、<code class="inline">"wave"</code>）；真正把它變成臉部與肢體動畫的，是 <code class="inline">stage.js</code> 裡的 <code class="inline">VRMAvatarController</code>，疊了四層動畫：呼吸/待機的程序化擺動、狀態機驅動的姿態、表情 blend shape 交叉淡化、以及一次性的動作曲線。</p>
+      <p class="lede">工具呼叫只丟出一個字串（<code class="inline">"happy"</code>、<code class="inline">"wave"</code>）；真正把它變成臉部與肢體動畫的，是 <code class="inline">avatar-scene.js</code> 裡的 <code class="inline">VRMAvatarController</code>，疊了四層動畫：呼吸/待機的程序化擺動、狀態機驅動的姿態、表情 blend shape 交叉淡化、以及一次性的動作曲線。</p>
 
       <h3><span class="n">5.1</span>表情：blend shape 別名解析 + 交叉淡化</h3>
       <p>不同 VRM 模型的表情 blend shape 命名不保證一致（<code class="inline">happy</code> 可能叫 <code class="inline">Happy</code>、<code class="inline">joy</code>…），載入模型後 <code class="inline">resolveExpressions()</code> 會用一張別名表把 5 種情緒與 5 個嘴型母音都解析成「這個模型實際的表情名稱」：</p>
@@ -750,7 +755,7 @@ case "wave": return {
 
       <h3><span class="n">5.3</span>LipSync：即時音量頻譜 → 五個嘴型母音</h3>
       <p>嘴型完全不靠 Gemini 傳的任何 viseme 資料，是<b>純前端音訊分析</b>：<code class="inline">LipSyncEngine</code> 掛在播放器的 <code class="inline">AnalyserNode</code> 上，每個 frame 讀時域與頻域資料，算出低/中/高三個頻段的能量平均，用一組簡單規則分類母音：</p>
-      <div class="code-cap">stage.js — classifyViseme(low, mid, high)</div>
+      <div class="code-cap">avatar-scene.js — classifyViseme(low, mid, high)</div>
       <pre class="code-block"><code>if (low  > mid * 1.2  && low  > high * 1.15) return "ou";
 if (high > mid * 1.1) return high > low * 1.3 ? "ee" : "ih";
 if (mid  > low  * 1.16) return "aa";

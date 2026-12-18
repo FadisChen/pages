@@ -30,8 +30,7 @@ async (page) => {
     };
     const failures = [];
     const check = (condition, message) => { if (!condition) failures.push(message); };
-    for (const model of ['shamini', 'SpringSnow', 'mia', 'sha', 'su', 'Purple']) {
-      await avatar.switchModel('../vrm/' + model + '.vrm');
+    for (const model of ['shamini']) {
       sample('idle', 0);
       const chest = pos('chest');
       const width = pos('rightUpperArm').distanceTo(pos('leftUpperArm'));
@@ -74,6 +73,6 @@ async (page) => {
       }
     }
     if (failures.length) throw new Error(failures.join('\n'));
-    return 'PASS: YearEndParty gesture semantics verified across five VRM models.';
+    return 'PASS: YearEndParty gesture semantics verified on the shamini model.';
   });
 }

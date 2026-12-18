@@ -11,6 +11,11 @@ const MAX_CONTEXT_LENGTH = 2000;
 const FALLBACK_SHOW_CONFIG = {
   schemaVersion: SHOW_CONFIG_SCHEMA_VERSION,
   host: { userSystemPrompt: DEFAULT_USER_SYSTEM_PROMPT },
+  quickNotes: [
+    { label: "請掌聲鼓勵", text: "[現場備註] 請用一句話帶大家給個熱烈掌聲。" },
+    { label: "請大家回座", text: "[現場備註] 請親切地提醒大家回到座位，活動即將繼續。" },
+    { label: "暖場一下", text: "[現場備註] 現場有點冷，請用一兩句話輕鬆暖場。" },
+  ],
   segments: [
     { id: "opening", label: "開場", context: "[環節切換] 現在進入「開場」。請歡迎大家、簡短介紹今天主持人與活動亮點，帶動期待感。" },
     { id: "vp_speech", label: "副總致詞", context: "[環節切換] 現在進入「副總致詞」。請用熱情但得體的語氣，邀請 James 副總上台致詞，簡短歡迎即可，致詞內容交給他本人，不要代為發言。" },
@@ -28,6 +33,7 @@ function cloneConfig(config) {
     schemaVersion: config.schemaVersion,
     host: { userSystemPrompt: config.host.userSystemPrompt },
     segments: config.segments.map((segment) => ({ ...segment })),
+    quickNotes: config.quickNotes.map((note) => ({ ...note })),
   };
 }
 
@@ -51,7 +57,13 @@ function normalizeShowConfig(raw) {
     ids.add(id);
     return { id, label, context };
   });
-  return { schemaVersion: SHOW_CONFIG_SCHEMA_VERSION, host: { userSystemPrompt: hostPrompt }, segments };
+  const quickNotes = (Array.isArray(raw.quickNotes) ? raw.quickNotes : []).map((item, index) => {
+    const label = String(item?.label || "").trim();
+    const text = String(item?.text || "").trim();
+    if (!label || label.length > MAX_LABEL_LENGTH || !text || text.length > MAX_CONTEXT_LENGTH) throw new Error(`第 ${index + 1} 個快捷台詞無效。`);
+    return { label, text };
+  });
+  return { schemaVersion: SHOW_CONFIG_SCHEMA_VERSION, host: { userSystemPrompt: hostPrompt }, segments, quickNotes };
 }
 
 function resolveSegment(config, id) {

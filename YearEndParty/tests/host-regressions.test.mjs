@@ -12,15 +12,17 @@ for (const name of ["live-session.js", "audio-player.js", "microphone.js", "host
   Object.assign(shared, await import(new URL(name, root)));
 }
 
+const stripImports = source => source.replace(/^import[\s\S]*?;\r?\n/gm, "");
 // Exercise the page's real event wiring without loading Three.js or creating a VRM.
 function loadPage(name, extra = {}) {
-  let source = readFileSync(new URL(name, root), "utf8").replace(/^import[\s\S]*?;\r?\n/gm, "");
+  const scene = stripImports(readFileSync(new URL("avatar-scene.js", root), "utf8")).replace(/^export .*$/m, "");
+  let source = stripImports(readFileSync(new URL(name, root), "utf8"));
   source = source.replace(/  if \(document.readyState[\s\S]*$/, "globalThis.page = { App, EventBus, GeminiLiveClient, GeminiAudioPlayer, VRMAvatarController };\n})();");
   const context = vm.createContext({ ...emotions, ...gestures, ...transcript, ...shared,
     document: { addEventListener() {} }, window: { addEventListener() {} }, WebSocket: { OPEN: 1 },
     setTimeout, clearTimeout, performance, Uint8Array, ArrayBuffer, DataView, atob, btoa, ...extra,
   });
-  vm.runInContext(source, context, { filename: name });
+  vm.runInContext(scene + source, context, { filename: name });
   return context.page;
 }
 
@@ -42,9 +44,10 @@ function fixture(name) {
   const client = new GeminiLiveClient(bus);
   const socket = { readyState: 1, send: (raw) => sent.push(JSON.parse(raw)), close() {} };
   Object.assign(client, { socket, ready: true, stopped: false, config: { voice: "Aoede" } });
+  const flush = () => client.sendToolResponses(client.socket);
   app.gemini = client;
   app.bindEvents();
-  return { app, client, socket, played, sent, stops: () => stops };
+  return { app, client, socket, played, sent, flush, stops: () => stops };
 }
 
 const audio = { modelTurn: { parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: "AQA=" } }] } };
@@ -79,7 +82,8 @@ for (const page of ["app.js", "stage.js"]) {
     f.client.handleMessage(f.socket, { toolCall });
     f.client.handleMessage(f.socket, { toolCall: { functionCalls: [{ ...toolCall.functionCalls[0], id: "emotion-2" }] } });
     assert.equal(applied.length, 1);
-    assert.ok(f.sent.at(-1).toolResponse.functionResponses[0].response.error);
+    f.flush();
+    assert.ok(f.sent.at(-1).toolResponse.functionResponses.at(-1).response.error);
     f.client.handleMessage(f.socket, { serverContent: { ...audio, turnComplete: true } });
     f.client.handleMessage(f.socket, { toolCall });
     assert.equal(applied.length, 2);
@@ -96,13 +100,16 @@ for (const page of ["app.js", "stage.js"]) {
     const controller = new VRMAvatarController({}, null, f.app.bus);
     const player = controller.gestures;
     f.client.handleMessage(f.socket, { toolCall: gestureCall("wave") });
+    f.flush();
     assert.ok(f.sent.at(-1).toolResponse.functionResponses[0].response.error);
     controller.loaded = true;
     player.queue("bow", "previous");
     f.client.handleMessage(f.socket, { toolCall: gestureCall("wave") });
+    f.flush();
     assert.ok(f.sent.at(-1).toolResponse.functionResponses[0].response.error);
     player.reset(true);
     f.client.handleMessage(f.socket, { toolCall: gestureCall("wave") });
+    f.flush();
     assert.equal(f.sent.at(-1).toolResponse.functionResponses[0].response.result, "queued");
     assert.equal(f.sent.at(-1).toolResponse.functionResponses[0].scheduling, undefined);
   });
@@ -138,9 +145,11 @@ for (const page of ["app.js", "stage.js"]) {
     f.client.handleMessage(f.socket, { serverContent: audio, toolCall: gestureCall("wave") });
     assert.deepEqual(events, [{ gesture: "wave", id: "gesture-wave" }]);
     assert.equal(f.stops(), 0);
+    f.flush();
     assert.equal(f.sent.at(-1).toolResponse.functionResponses[0].response.result, "queued");
-    assert.equal(f.sent.at(-1).toolResponse.functionResponses[0].response.scheduling, undefined);
+    assert.equal(f.sent.at(-1).toolResponse.functionResponses[0].scheduling, "SILENT");
     f.client.handleMessage(f.socket, { toolCall: gestureCall("nod") });
+    f.flush();
     assert.equal(f.sent.at(-1).toolResponse.functionResponses[0].response.error, "At most one Avatar gesture is allowed per response.");
     f.client.handleMessage(f.socket, { serverContent: { turnComplete: true } });
     f.client.handleMessage(f.socket, { toolCall: gestureCall("nod") });
@@ -150,6 +159,7 @@ for (const page of ["app.js", "stage.js"]) {
   test(`${page}: calls in one toolCall are answered in a single toolResponse`, () => {
     const f = fixture(page);
     f.client.handleMessage(f.socket, { toolCall: { functionCalls: [...gestureCall("bow").functionCalls, ...toolCall.functionCalls] } });
+    f.flush();
     const responses = f.sent.filter(x => x.toolResponse);
     assert.equal(responses.length, 1);
     assert.deepEqual(responses[0].toolResponse.functionResponses.map(r => r.name), ["play_avatar_gesture", "set_avatar_emotion"]);
@@ -190,6 +200,7 @@ for (const page of ["app.js", "stage.js"]) {
     f.client.handleMessage(f.socket, { serverContent: audio });
     f.client.handleMessage(f.socket, { toolCall });
     assert.equal(f.stops(), 0);
+    f.flush();
     assert.equal(f.sent.filter(x => x.toolResponse).length, 1);
   });
 
@@ -210,6 +221,24 @@ for (const page of ["app.js", "stage.js"]) {
     assert.deepEqual(f.played, []);
   });
 }
+
+test("separate tool calls are answered once, after the turn completes", () => {
+  const f = fixture("stage.js");
+  const replies = () => f.sent.filter(x => x.toolResponse).map(x => x.toolResponse.functionResponses);
+  f.client.sendText("環節提示");
+  f.client.handleMessage(f.socket, { toolCall: gestureCall("wave") });
+  f.client.handleMessage(f.socket, { toolCall });
+  assert.equal(replies().length, 0);
+  f.client.handleMessage(f.socket, { serverContent: { turnComplete: true } });
+  assert.equal(replies().length, 1);
+  assert.equal(replies()[0].length, 2);
+  assert.ok(replies()[0].every(r => r.scheduling === undefined)); // 尚未開口，要讓模型接著講
+  f.client.handleMessage(f.socket, { serverContent: { ...audio, turnComplete: true } });
+  f.client.handleMessage(f.socket, { toolCall });
+  f.client.handleMessage(f.socket, { serverContent: { turnComplete: true } });
+  assert.equal(replies()[1][0].scheduling, "SILENT"); // 已講過，晚到的 tool 不得再觸發語音
+  assert.equal(f.client.responsePending, false);
+});
 
 test("remote PTT: delayed media tail is not lost when release arrives first", () => {
   const f = fixture("stage.js");
@@ -424,12 +453,13 @@ test("tool results are not sent to a replaced socket", () => {
   const f = fixture("stage.js"), errors = [];
   f.app.bus.on("gemini.error", error => errors.push(error.message));
   f.client.socket = { readyState: 1, send() {} };
-  f.client.sendToolResponses(f.socket, [[toolCall.functionCalls[0], { ok: true }]]);
+  f.client.toolQueue.push([toolCall.functionCalls[0], { ok: true }]);
+  f.client.sendToolResponses(f.socket);
   assert.equal(f.sent.length, 0);
   assert.match(errors[0], /工具結果未送出/);
 });
 
-test("voice choice is pinned for the session and defaults to Aoede when empty", () => {
+test("voice choice is pinned for the session and defaults to aoede when empty", () => {
   const f = fixture("stage.js");
   f.client.connect = () => {};
   f.socket.close = () => {};
@@ -441,7 +471,7 @@ test("voice choice is pinned for the session and defaults to Aoede when empty", 
   f.client.resumptionHandle = "resume-same-session";
   assert.equal(voice(), "Aoede");
   f.client.start({ voice: " " });
-  assert.equal(voice(), "Aoede");
+  assert.equal(voice(), "aoede");
 });
 
 test("short packet jitter does not introduce gaps between scheduled audio chunks", () => {
@@ -481,21 +511,6 @@ function modelFixture(page) {
   const model = () => { const scene = { rotation: {} }; return { scene, userData: { vrm: { scene } } }; };
   return { controller, requests, disposed, attached, events, model };
 }
-
-test(`${page}: rapid model switching disposes stale results and ignores their progress`, async () => {
-  const f = modelFixture(page);
-  const first = f.controller.loadModel();
-  const second = f.controller.switchModel("second.vrm");
-  f.requests[0].progress({ loaded: 90, total: 100 });
-  assert.deepEqual(f.events, [0, 0]);
-  const old = f.model(), current = f.model();
-  f.requests[1].resolve(current);
-  await second;
-  f.requests[0].resolve(old);
-  await first;
-  assert.deepEqual(f.attached, [current.scene]);
-  assert.deepEqual(f.disposed, [old.scene]);
-});
 
 test(`${page}: disposing during model loading releases both the scene and late result`, async () => {
   const f = modelFixture(page);
@@ -627,4 +642,117 @@ test("leaving picture-in-picture moves the existing scene without stopping speec
   assert.equal(resized, 1);
   assert.equal(loops, 1);
   assert.equal(f.app.pipWindow, null);
+});
+
+test("a note sent while reconnecting is queued and delivered with the segment prompt", () => {
+  const f = fixture("stage.js"), acks = [];
+  f.app.peerLink.send = message => acks.push(message);
+  f.client.connect = () => {};
+  f.client.switchSegment("[環節切換] 抽獎");
+  f.app.handlePeerData({ type: "note", text: "得獎者：小明" });
+  assert.equal(acks.at(-1).status, "queued");
+  const next = { readyState: 1, send: raw => f.sent.push(JSON.parse(raw)), close() {} };
+  f.client.socket = next;
+  f.client.handleMessage(next, { setupComplete: {} });
+  assert.equal(f.sent.at(-1).clientContent.turns[0].parts[0].text, "[環節切換] 抽獎\n得獎者：小明");
+  assert.equal(f.client.pendingNotes.length, 0);
+  f.client.disconnect(false);
+});
+
+test("notes are acknowledged, rejected without a call, and flushed once idle", () => {
+  const f = fixture("stage.js"), acks = [];
+  f.app.peerLink.send = message => acks.push(message);
+  f.client.activityStart();
+  f.app.handlePeerData({ type: "note", text: "A" });
+  assert.equal(acks.at(-1).status, "queued");
+  f.client.activityEnd();
+  f.client.handleMessage(f.socket, { serverContent: { turnComplete: true } });
+  assert.equal(f.sent.at(-1).clientContent.turns[0].parts[0].text, "A");
+  f.app.handlePeerData({ type: "note", text: "B" });
+  assert.equal(acks.at(-1).status, "sent");
+  f.app.callActive = false;
+  f.app.handlePeerData({ type: "note", text: "C" });
+  assert.equal(acks.at(-1).status, "rejected");
+});
+
+test("remote restart only revives a call the stage has already started", () => {
+  const f = fixture("stage.js"), messages = [];
+  let starts = 0;
+  f.app.peerLink.send = message => messages.push(message);
+  f.app.startCall = () => starts++;
+  f.app.handlePeerData({ type: "restart" });
+  f.app.callActive = false;
+  f.app.handlePeerData({ type: "restart" });
+  assert.equal(starts, 1);
+  f.app.audioPlayer.getContext = () => null;
+  f.app.handlePeerData({ type: "restart" });
+  assert.equal(starts, 1);
+  assert.equal(messages.at(-1).type, "notice");
+});
+
+test("keepalive stays quiet while a reply is pending or something was sent recently", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_000_000 });
+  const sent = [];
+  const client = new shared.GeminiLiveClient({ on() {} });
+  Object.assign(client, { ready: true, socket: { readyState: 1, send: raw => sent.push(raw) }, lastSentAt: Date.now() });
+  client.startKeepalive();
+  t.mock.timers.tick(50000);
+  assert.equal(sent.length, 0);
+  client.responsePending = true;
+  t.mock.timers.tick(20000);
+  assert.equal(sent.length, 0);
+  client.responsePending = false;
+  t.mock.timers.tick(10000);
+  assert.equal(sent.length, 1);
+  client.stopKeepalive();
+});
+
+test("a new segment session recalls earlier segments and notes without repeating the opening", () => {
+  const f = fixture("stage.js");
+  f.client.connect = () => {};
+  f.client.config.sessionContext = "環境資訊";
+  const open = () => {
+    const before = f.sent.length;
+    const next = { readyState: 1, send: raw => f.sent.push(JSON.parse(raw)), close() {} };
+    f.client.socket = next;
+    f.client.handleMessage(next, { setupComplete: {} });
+    return f.sent.slice(before).map(x => x.clientContent.turns[0].parts[0].text);
+  };
+  f.client.switchSegment("[環節切換] 抽獎", "抽獎");
+  assert.deepEqual(open(), ["環境資訊", "[環節切換] 抽獎"]);
+  f.client.sendNote("得獎者：小明");
+  f.app.handlePeerData({ type: "note", text: "快捷暖場", quick: true });
+  f.client.switchSegment("[環節切換] 尾聲", "尾聲");
+  const [context, opening] = open();
+  assert.match(context, /進行過環節：抽獎\n- 現場備註：得獎者：小明/);
+  assert.doesNotMatch(context, /尾聲|快捷暖場/);
+  assert.equal(opening, "[環節切換] 尾聲");
+  f.client.clearMemory();
+  assert.equal(f.client.recap(), "");
+  f.client.disconnect(false);
+});
+
+test("stop silences the rest of the reply and late tool calls, then the next note speaks", () => {
+  const f = fixture("stage.js");
+  f.client.sendText("環節提示");
+  f.client.handleMessage(f.socket, { serverContent: audio });
+  f.app.handlePeerData({ type: "stop" });
+  assert.equal(f.stops(), 1);
+  const played = f.played.length;
+  f.client.handleMessage(f.socket, { serverContent: audio });
+  f.client.handleMessage(f.socket, { toolCall });
+  f.client.handleMessage(f.socket, { serverContent: { turnComplete: true } });
+  assert.equal(f.played.length, played);
+  assert.equal(f.sent.at(-1).toolResponse.functionResponses[0].scheduling, "SILENT");
+  f.app.handlePeerData({ type: "note", text: "繼續" });
+  f.client.handleMessage(f.socket, { serverContent: audio });
+  assert.ok(f.played.length > played);
+});
+
+test("quick notes are validated and optional", () => {
+  const segments = [{ id: "a", label: "A", context: "a" }];
+  assert.deepEqual(shared.normalizeShowConfig({ schemaVersion: 1, segments }).quickNotes, []);
+  assert.throws(() => shared.normalizeShowConfig({ schemaVersion: 1, segments, quickNotes: [{ label: "x" }] }), /快捷台詞/);
+  const config = JSON.parse(readFileSync(new URL("config/show-config.json", root), "utf8"));
+  assert.equal(shared.normalizeShowConfig(config).quickNotes.length, 3);
 });

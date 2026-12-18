@@ -32,14 +32,18 @@ const SEGMENTS = DEFAULT_SHOW_CONFIG.segments;
 //   { type: "ptt", active: true|false }        AudioWorklet 產生的發話起訖
 //   { type: "audio", bytes: Uint8Array }      16 kHz mono PCM16 LE，每包最多 640 bytes
 //   { type: "segment", id: "lucky_draw" }       切換 Rundown 環節
-//   { type: "note", text: "..." }               現場備註／文字訊息
+//   { type: "note", text: "...", quick?: true }  現場備註／文字訊息（quick：快捷台詞，不列入本場紀錄）
+//   { type: "stop" }                            立即停止 Nami 目前這段話
+//   { type: "restart" }                         通話失敗結束後，請投影端重新開始
 //
 // stage → operator 的訊息：
 //   { type: "status", state: "idle"|"listening"|"thinking"|"speaking"|"interrupted" }
-//   { type: "connection", status: "connected"|"connecting"|"reconnecting"|"failed"|"offline" }
+//   { type: "connection", status: "connected"|"connecting"|"reconnecting"|"failed"|"offline", retryIn?: 毫秒 }
 //   { type: "transcript", role: "user"|"model", text: "..." }
 //   { type: "turn-complete" }                 清除本輪逐字稿合併狀態
 //   { type: "segment-ack", id: "lucky_draw" }   確認環節已套用
+//   { type: "note-ack", status: "sent"|"queued"|"rejected", text: "..." }
+//   { type: "notice", text: "..." }             顯示給工作人員的提示
 // 音訊與起訖必須使用同一條 reliable:true DataConnection，最後一包 PCM 先於 active:false。
 // 不再建立 MediaConnection，也不在投影端重新擷取/取樣遠端 MediaStream。
 
