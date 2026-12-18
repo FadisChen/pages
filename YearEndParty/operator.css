@@ -77,3 +77,14 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 @media (min-width: 560px) {
   .op-shell { padding-top: 4px; }
 }
+
+.tools { margin: 14px 0; padding: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.tools summary { font-weight: 700; cursor: pointer; }
+.tools label { display: block; margin-top: 12px; }
+.tools input, .tools textarea { width: 100%; font-size: 16px; padding: 8px; border: 1px solid var(--line-strong); border-radius: 8px; }
+.tools button, #navigation button { min-height: 44px; background: var(--paper); color: var(--matcha-dark); padding: 6px 10px; margin: 4px; border: 1px solid var(--line-strong); border-radius: 9px; }
+#navigation { display: grid; grid-template-columns: 1fr 1fr; }
+#health, #timing { font-size: 13px; color: var(--matcha-dark); }
+#timing.over { color: var(--danger); font-weight: bold; }
+#records p { white-space: pre-wrap; border-top: 1px solid var(--line); padding-top: 8px; }
+#stopButton { position: sticky; top: 54px; z-index: 4; }

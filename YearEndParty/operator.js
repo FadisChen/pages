@@ -1,3 +1,4 @@
+import { OperatorTools } from "./operator-tools.js";
 import { createPeer } from "./webrtc-link.js";
 import { MicrophoneInput } from "./microphone.js";
 import { mergePartial, normalizeTranscript } from "./transcript.js";
@@ -12,7 +13,6 @@ import { normalizeShowConfig } from "./show-config.js";
 
   const STATE_LABELS = Object.freeze({ idle: "待機中", listening: "聆聽中", thinking: "思考中", speaking: "主持中", interrupted: "被打斷" });
   const MAX_RETRIES = 8;
-  const NOTE_STATUS = Object.freeze({ queued: "Nami 重新連線中，備註已排隊，恢復後自動送出。", rejected: "備註沒有送出：投影端尚未開始對話。" });
   const CONNECTION_LABELS = Object.freeze({ connected: "Gemini 已連線", connecting: "Gemini 連線中…", reconnecting: "Gemini 重新連線中…", failed: "Gemini 連線失敗", offline: "Gemini 尚未連線" });
 
   class OperatorApp {
@@ -33,6 +33,9 @@ import { normalizeShowConfig } from "./show-config.js";
       this.pttActive = false;
       this.currentSegmentId = "";
       this.partial = { user: "", model: "" };
+      this.tools = new OperatorTools(this);
+      this.cancelRetry = document.getElementById("cancelRetry");
+      this.cancelRetry.onclick = () => this.teardown("已取消連線。");
       this.buildSegmentButtons([]);
       this.bindEvents();
       this.prefillRoomCode();
@@ -107,6 +110,7 @@ import { normalizeShowConfig } from "./show-config.js";
     async connect() {
       const roomCode = this.ui.roomInput.value.trim();
       if (!roomCode) { this.showError("請輸入投影端顯示的房號。"); return; }
+      this.cancelRetry.hidden = false;
       this.ui.connectButton.disabled = true;
       this.ui.connectButton.textContent = "連線中…";
       clearTimeout(this.retryTimer);
@@ -124,19 +128,41 @@ import { normalizeShowConfig } from "./show-config.js";
           this.dataConn.send(message);
         });
         if (token !== this.connectToken) return;
+        this.pairTimer = setTimeout(() => {
+          if (token === this.connectToken && !this.paired) this.teardown("配對逾時，請確認兩端網路與版本。", { retry: true });
+        }, 15000);
         if (!this.peer) this.peer = createPeer(undefined);
         await this.waitForPeerOpen();
         if (token !== this.connectToken) return;
         this.attachPeerHandlers();
-        const conn = this.peer.connect(roomCode, { reliable: true });
+        const storageKey = "nami.operator." + roomCode;
+        if (this.tokenRoom !== roomCode) {
+          this.tokenRoom = roomCode;
+          this.ownerToken = crypto.randomUUID();
+          try {
+            this.ownerToken = sessionStorage.getItem(storageKey) || this.ownerToken;
+            sessionStorage.setItem(storageKey, this.ownerToken);
+          } catch {}
+        }
+        const conn = this.peer.connect(roomCode, { reliable: true, metadata: { token: this.ownerToken } });
         this.dataConn = conn;
-        conn.on("open", () => {
+        conn.on("data", data => {
           if (this.dataConn !== conn) return;
-          this.reconnectRoom = roomCode;
-          this.retries = 0;
-          this.setConnected(true);
+          if (data?.type === "pair-rejected") {
+            try { sessionStorage.removeItem(storageKey); } catch {}
+            this.tokenRoom = "";
+            this.teardown("配對已解除或由其他手機控制，請在投影端確認配對。");
+            return;
+          }
+          if (data?.type === "pair-ok") {
+            clearTimeout(this.pairTimer);
+            this.paired = true;
+            this.reconnectRoom = roomCode;
+            this.retries = 0;
+            this.setConnected(true);
+            this.tools.connected(roomCode);
+          } else if (this.paired) this.handleStageData(data);
         });
-        conn.on("data", (data) => { if (this.dataConn === conn) this.handleStageData(data); });
         conn.on("close", () => { if (this.dataConn === conn) this.teardown("與投影端的連線已中斷。", { retry: true }); });
         conn.on("error", (error) => { if (this.dataConn === conn) this.teardown(`連線發生問題：${error?.message || error}`, { retry: true }); });
       } catch (error) {
@@ -173,10 +199,12 @@ import { normalizeShowConfig } from "./show-config.js";
     }
     handleStageData(message) {
       if (!message || typeof message !== "object") return;
+      if (message.type === "pong") { this.tools.pong(message); return; }
+      if (message.type === "show-ended") { this.tools.reset(); this.resetTranscript(); return; }
       if (message.type === "status") { this.ui.stateLabel.textContent = STATE_LABELS[message.state] || message.state; return; }
       if (message.type === "connection") {
         this.geminiStatus = message.status;
-        if (message.status !== "connected") this.stopPtt();
+        if (message.status !== "connected") { this.stopPtt(); this.resetTranscript(); }
         this.showConnection(message.status, message.retryIn);
         this.updateControls();
         return;
@@ -187,7 +215,8 @@ import { normalizeShowConfig } from "./show-config.js";
           this.showConfig = config;
           this.buildSegmentButtons(config.segments);
           this.buildQuickButtons(config.quickNotes);
-          this.markSegmentActive(message.currentId || "");
+          this.switching = message.switching;
+          this.markSegmentActive(message.currentId || "", message.elapsed);
           this.updateControls();
         } catch (error) {
           this.showConfig = null;
@@ -204,17 +233,25 @@ import { normalizeShowConfig } from "./show-config.js";
         return;
       }
       if (message.type === "turn-complete") { this.partial = { user: "", model: "" }; return; }
-      if (message.type === "segment-ack") { this.markSegmentActive(message.id); return; }
-      if (message.type === "note-ack") {
-        if (message.status === "rejected" && !this.ui.noteInput.value) this.ui.noteInput.value = message.text || "";
-        if (NOTE_STATUS[message.status]) this.showError(NOTE_STATUS[message.status]); // 成功不跳 toast，避免蓋住輸入區
+      if (message.type === "segment-ack") {
+        this.switching = message.status === "switching";
+        if (message.status === "sent") this.markSegmentActive(message.id, message.elapsed);
+        if (message.status === "failed") this.showError("切換未完成，請確認連線及備註播放狀態。");
+        this.updateControls();
         return;
       }
+      if (message.type === "note-ack") { this.tools.ack(message.id, message.status); return; }
       if (message.type === "notice") this.showError(message.text);
     }
+    resetTranscript() {
+      this.partial = { user: "", model: "" };
+      this.ui.lastHeard.textContent = "尚未收音";
+      this.ui.lastReply.textContent = "尚無回覆";
+    }
     startPtt() {
-      if (this.pttActive || !this.dataConn?.open || this.geminiStatus !== "connected") return;
+      if (this.backupActive || this.switching || this.pttActive || !this.dataConn?.open || this.geminiStatus !== "connected") return;
       this.pttActive = true;
+      this.updateControls();
       this.ui.pttButton.classList.add("is-active");
       this.ui.pttButton.setAttribute("aria-pressed", "true");
       this.ui.pttLabel.textContent = "放開＝輪到 Nami";
@@ -228,13 +265,19 @@ import { normalizeShowConfig } from "./show-config.js";
       this.ui.pttButton.setAttribute("aria-pressed", "false");
       this.ui.pttLabel.textContent = "按住說話";
       this.mic.end();
+      this.updateControls();
+    }
+    canSwitch() {
+      return !!(this.showConfig && this.dataConn?.open && this.geminiStatus === "connected" && !this.pttActive && !this.switching && !this.backupActive);
     }
     sendSegment(segment) {
-      if (!this.showConfig || !this.dataConn?.open || this.geminiStatus !== "connected" || this.pttActive) return;
-      console.log("[nami] operator → stage", { type: "segment", id: segment.id });
+      if (!this.canSwitch()) return;
+      this.switching = true;
+      this.updateControls();
       this.dataConn.send({ type: "segment", id: segment.id });
     }
-    markSegmentActive(id) {
+    markSegmentActive(id, elapsed = 0) {
+      this.segmentStart = Date.now() - elapsed;
       this.currentSegmentId = id;
       for (const button of this.ui.segmentGrid.querySelectorAll("button")) button.classList.toggle("is-active", button.dataset.segment === id);
       this.ui.currentSegmentLabel.textContent = this.showConfig?.segments.find((segment) => segment.id === id)?.label || "未開始";
@@ -245,13 +288,14 @@ import { normalizeShowConfig } from "./show-config.js";
       this.deliverNote(text);
       this.ui.noteInput.value = "";
     }
-    deliverNote(text, quick = false) {
+    deliverNote(text, quick = false, rows) {
       if (!this.canSendNote() || this.pttActive) return;
-      const message = { type: "note", text, ...(quick && { quick: true }) }; // 快捷台詞不列入本場紀錄
-      console.log("[nami] operator → stage", message);
+      const message = { type: "note", id: crypto.randomUUID(), text, ...(quick && { quick: true }) }; // 快捷台詞不列入本場紀錄
+      this.tools.track(message.id, text, rows);
       this.dataConn.send(message);
     }
     setConnected(connected) {
+      this.cancelRetry.hidden = true;
       this.ui.pairPanel.hidden = connected;
       this.ui.controlPanel.hidden = !connected;
       this.updateControls();
@@ -260,19 +304,26 @@ import { normalizeShowConfig } from "./show-config.js";
     }
     canSendNote() {
       // 重連中也能送備註：投影端會排隊補送。
-      return Boolean(this.dataConn?.open && ["connected", "connecting", "reconnecting"].includes(this.geminiStatus));
+      return Boolean(!this.backupActive && this.dataConn?.open && ["connected", "connecting", "reconnecting"].includes(this.geminiStatus));
     }
     updateControls() {
       const ready = Boolean(this.dataConn?.open && this.geminiStatus === "connected");
-      this.ui.pttButton.disabled = !ready;
-      for (const button of this.ui.segmentGrid.querySelectorAll("button")) button.disabled = !ready;
+      this.ui.pttButton.disabled = !ready || !!this.switching || !!this.backupActive;
+      this.tools.timing();
+      for (const button of this.ui.segmentGrid.querySelectorAll("button")) button.disabled = !this.canSwitch();
       this.ui.noteInput.disabled = !this.canSendNote();
       for (const button of this.ui.quickGrid.querySelectorAll("button")) button.disabled = !this.canSendNote();
-      this.ui.stopButton.disabled = !ready;
+      this.ui.stopButton.disabled = !this.dataConn?.open;
       this.ui.restartButton.hidden = !(this.dataConn?.open && ["failed", "offline"].includes(this.geminiStatus));
     }
     teardown(message, { retry = false } = {}) {
       this.connectToken++;
+      this.paired = false;
+      this.switching = false;
+      this.backupActive = false;
+      this.resetTranscript();
+      this.tools.disconnected();
+      clearTimeout(this.pairTimer);
       clearTimeout(this.retryTimer);
       const retrying = retry && Boolean(this.reconnectRoom) && this.retries < MAX_RETRIES;
       this.stopPtt();
@@ -297,6 +348,7 @@ import { normalizeShowConfig } from "./show-config.js";
       this.setConnected(false);
       if (message) this.showError(message);
       if (!retrying) return;
+      this.cancelRetry.hidden = false;
       const delay = Math.min(8000, 1000 * 2 ** this.retries);
       this.retries += 1;
       this.ui.connectionLabel.textContent = `投影端重新連線中（第 ${this.retries} 次）…`;

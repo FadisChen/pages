@@ -6,7 +6,8 @@ import { EMOTIONS, STATES, STATE_LABELS, EventBus, AvatarStateMachine, LipSyncEn
 import { collectSessionContext } from "./session-context.js";
 import { mergePartial, normalizeTranscript } from "./transcript.js";
 import { DEFAULT_SHOW_CONFIG, loadShowConfig } from "./show-config.js";
-import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice } from "./voice-list.js";
+import { readSettings, storeSettings } from "./host-settings.js";
+import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice-list.js";
 
 // 這個檔案是 web/Avatar/app.js 的分支版本：沿用同一套 VRM / Gemini Live / Lip Sync 架構，
 // 但把「使用者開麥克風、伺服器自動偵測講話起訖」改成「工作人員按住按鈕才送話（push-to-talk）」，
@@ -45,7 +46,14 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
     constructor() {
       this.bus = new EventBus();
       this.ui = collectUI();
-      this.settings = loadSettings();
+      this.settings = readSettings(SETTINGS_KEY, DEFAULT_USER_SETTINGS);
+      this.remember = document.getElementById("rememberKey");
+      this.remember.checked = !!this.settings.remember;
+      document.getElementById("clearKey").onclick = () => {
+        this.ui.apiKey.value = "";
+        this.remember.checked = false;
+        this.saveSettings();
+      };
       this.showConfig = DEFAULT_SHOW_CONFIG;
       this.showConfigReady = false;
       this.stateMachine = new AvatarStateMachine(this.bus);
@@ -110,6 +118,10 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       this.bus.on("avatar.loading", ({ progress }) => { this.ui.modelStatus.textContent = `VRM / ${progress > 0 ? `${Math.round(progress * 100)}%` : "LOADING"}`; });
       this.bus.on("avatar.ready", () => { this.ui.modelStatus.textContent = "VRM / READY"; });
       this.bus.on("avatar.error", (error) => { this.ui.modelStatus.textContent = "VRM / ERROR"; this.showError(`VRM 載入失敗：${error.message || error}`, true); });
+      this.bus.on("gemini.segment-sent", () => {
+        if (this.switching) this.markSegment(this.switching);
+        this.switching = null;
+      });
       this.bus.on("gemini.status", ({ status }) => {
         if (status === "failed" && this.callActive) this.abortCall();
         this.setConnectionStatus(status);
@@ -178,10 +190,16 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
     }
     activateSegment(segment) {
       if (!this.callActive) { this.showError("請先開始對話，再切換環節。", true); return; }
-      this.currentSegmentId = segment.id;
-      this.ui.currentSegmentLabel.textContent = segment.label;
-      for (const button of this.ui.rundownBar.querySelectorAll("button")) button.classList.toggle("is-active", button.dataset.segment === segment.id);
-      if (this.gemini.switchSegment(segment.context, segment.label)) { this.addSystem(`環節切換（重新連線）：${segment.label}`, false); this.stateMachine.toThinking(); }
+      if (this.switching || !this.gemini.isConnected() || this.pttActive) return;
+      this.switching = segment;
+      if (!this.gemini.switchSegment(segment.context, segment.label)) { this.switching = null; return; }
+      this.addSystem("環節切換（重新連線）：" + segment.label, false);
+      this.stateMachine.toThinking();
+    }
+    markSegment(segment) {
+      this.currentSegmentId = segment?.id || "";
+      this.ui.currentSegmentLabel.textContent = segment?.label || "未開始";
+      for (const button of this.ui.rundownBar.querySelectorAll?.("button") || []) button.classList.toggle("is-active", button.dataset.segment === this.currentSegmentId);
     }
     applySettings() {
       ensureVoiceOption(this.ui.voice, this.settings.voice);
@@ -196,7 +214,8 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
         apiKey: this.ui.apiKey.value.trim(),
         femaleVoiceOnly: true,
       };
-      try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings)); } catch (_) { /* storage may be blocked */ }
+      try { storeSettings(SETTINGS_KEY, this.settings, this.remember.checked); }
+      catch { this.showError("瀏覽器無法更新金鑰儲存設定。"); }
     }
     // gemini-4-live 的聲音有 2000 多種，按需向 Voices API 載入，依語言挑選。
     async loadVoiceList() {
@@ -255,6 +274,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       }
     }
     async endCall() {
+      this.markSegment(null);
       this.gemini.clearMemory();
       await this.abortCall();
       this.addSystem("通話已結束。音訊與逐字稿仍只存在此頁面記憶體中。");
@@ -263,6 +283,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       this.callToken += 1;
       this.callActive = false;
       this.pttActive = false;
+      this.switching = null;
       this.gemini.disconnect();
       const stopped = this.mic.stop();
       this.audioPlayer.stop();
@@ -353,19 +374,6 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
     };
   }
 
-  function loadSettings() {
-    try {
-      const localSaved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "null");
-      const sessionSaved = JSON.parse(sessionStorage.getItem(SETTINGS_KEY) || "null");
-      const localKey = localStorage.getItem(`${SETTINGS_KEY}.apiKey`) || "";
-      const sessionKey = sessionStorage.getItem(`${SETTINGS_KEY}.apiKey`) || "";
-      const saved = { ...DEFAULT_USER_SETTINGS, ...(sessionSaved && typeof sessionSaved === "object" ? sessionSaved : {}), ...(localSaved && typeof localSaved === "object" ? localSaved : {}) };
-      if (!saved.apiKey) saved.apiKey = localKey || sessionKey;
-      return { voice: toFemaleVoice(saved), userSystemPrompt: saved.userSystemPrompt || DEFAULT_USER_SYSTEM_PROMPT, apiKey: saved.apiKey };
-    } catch (_) {
-      return { ...DEFAULT_USER_SETTINGS };
-    }
-  }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => new App(), { once: true });
   else new App();

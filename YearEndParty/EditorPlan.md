@@ -1,5 +1,23 @@
 # YearEndParty 編輯工具實作計畫
 
+## 現行資料契約（2026-12-18）
+
+✅ schemaVersion 仍為 1。每個 segment 可選填正整數 durationMinutes 和字串 operatorHint，舊設定可直接使用。計時從投影端成功送出環節提示開始，超時只提醒。操作提示只顯示在手機，不加入模型提示。
+
+```json
+{
+  "schemaVersion": 1,
+  "segments": [
+    { "id": "lucky_draw", "label": "抽獎", "context": "請介紹本輪獎項。", "durationMinutes": 15, "operatorHint": "先確認名單與音響" }
+  ],
+  "quickNotes": [{ "label": "請回座", "text": "請來賓回座。" }]
+}
+```
+
+⬜ 編輯器匯入與匯出均需沿用 normalizeShowConfig，保留快捷台詞及上述欄位。空白分鐘欄省略，勿輸出零。不得寫入 API key、配對憑證及當晚實際得獎名單。救場語音由投影端依聲線產生，獨立於活動設定。
+
+🔄 下列提案中的舊限制與範例以本節及實際 show-config.js 為準。
+
 > 實作狀態：已完成第一階段的 JSON 設定抽離。`config/show-config.json` 是活動內容來源，`stage.html` 與 `index.html` 會載入並驗證它，`operator.html` 只接受 stage 傳來的 `rundown-sync`。獨立 Editor、草稿儲存與匯入匯出仍是後續工作。
 
 ## 1. 需求結論

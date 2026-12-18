@@ -19,8 +19,8 @@ const TOOL_REPLY_FALLBACK_MS = 2000; // toolCall 晚於 turnComplete 時的保�
 // 除錯 log：DevTools console 以「[nami」過濾。s＝第幾條 WebSocket、t＝該 socket 第幾輪。不記錄音訊內容與 API key。
 function describeOutgoing(message) {
   if (message.setup) return `setup voice=${message.setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName}`;
-  if (message.clientContent) return `clientContent turnComplete=${message.clientContent.turnComplete} text=${JSON.stringify(message.clientContent.turns[0].parts[0].text.slice(0, 30))}`;
-  if (message.toolResponse) return `toolResponse ${JSON.stringify(message.toolResponse.functionResponses)}`;
+  if (message.clientContent) return `clientContent turnComplete=${message.clientContent.turnComplete}`;
+  if (message.toolResponse) return "toolResponse";
   if (message.realtimeInput?.activityStart) return "activityStart";
   if (message.realtimeInput?.activityEnd) return "activityEnd";
   return "";
@@ -29,17 +29,16 @@ function describeIncoming(message, firstAudio) {
   const content = message.serverContent;
   const notes = [];
   if (message.setupComplete) notes.push("setupComplete");
-  for (const call of message.toolCall?.functionCalls || []) notes.push(`toolCall ${call.name} id=${call.id} args=${JSON.stringify(call.args)}`);
+  for (const call of message.toolCall?.functionCalls || []) notes.push(`toolCall ${call.name} id=${call.id}`);
   if (message.toolCallCancellation) notes.push(`toolCallCancellation ${message.toolCallCancellation.ids}`);
   if (firstAudio) notes.push(`audio start ${firstAudio}`);
-  if (content?.outputTranscription?.text) notes.push(`said ${JSON.stringify(content.outputTranscription.text)}`);
   if (content?.interrupted) notes.push("interrupted");
   if (content?.generationComplete) notes.push("generationComplete");
   if (content?.turnComplete) notes.push("turnComplete");
   const status = content?.interactionStatus || message.interactionStatus;
   if (status) notes.push(`interactionStatus=${status}`);
   if (message.goAway) notes.push("goAway");
-  if (message.error) notes.push(`error ${message.error.message}`);
+  if (message.error) notes.push("error");
   return notes.join(" | ");
 }
 class GeminiLiveClient {
@@ -89,6 +88,8 @@ class GeminiLiveClient {
     this.connect(false);
   }
   disconnect(notify = true) {
+    clearTimeout(this.setupTimer);
+    this.finishNote("interrupted");
     this.interactionStatus = "";
     this.turnHadTool = false;
     this.emotionUsed = false;
@@ -113,7 +114,7 @@ class GeminiLiveClient {
   // 活動環節切換：乾淨結束目前連線，用全新 session 重新連線（不續傳舊對話），連上後送出該環節提示。
   switchSegment(segmentContext, label = "") {
     const text = String(segmentContext || "").trim();
-    if (!this.config || this.stopped || !text) return false;
+    if (!this.config || this.stopped || !text || this.pendingSegmentContext || this.backupActive) return false;
     this.stopKeepalive();
     clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
@@ -126,7 +127,8 @@ class GeminiLiveClient {
     this.failures = 0;
     this.suppressAudio = false;
     this.pendingSegmentContext = text;
-    this.remember("segment", label || text);
+    this.pendingSegmentLabel = label || text;
+    this.finishNote("interrupted");
     this.bus.emit("gemini.connection-lost", {});
     this.connect(false);
     return true;
@@ -161,6 +163,13 @@ class GeminiLiveClient {
     try { socket = new WebSocket(`${WS_BASE}?key=${encodeURIComponent(this.config.apiKey)}`); }
     catch (error) { this.fail(error); return; }
     this.socket = socket;
+    clearTimeout(this.setupTimer);
+    this.setupTimer = setTimeout(() => {
+      if (this.socket !== socket || this.ready) return;
+      this.handleClose(socket, { code: 1006 });
+      socket.close();
+    }, 15000);
+    this.setupTimer.unref?.();
     this.socketSeq += 1;
     this.turnSeq = 1;
     this.audioLogged = false;
@@ -200,6 +209,7 @@ class GeminiLiveClient {
     if (!this.isConnected() || this.inputActive) return false;
     this.inputActive = true;
     this.replied = false;
+    this.finishNote("interrupted");
     this.suppressAudio = this.responsePending;
     this.playbackPending = false;
     this.bus.emit("gemini.input-start", {});
@@ -224,13 +234,18 @@ class GeminiLiveClient {
     return true;
   }
   // 現場備註不能默默丟掉（例如得獎名單）：送不出去就排隊，連線恢復且閒置時補送。
-  sendNote(text, { remember = true } = {}) {
+  sendNote(text, { remember = true, id } = {}) {
     const note = String(text || "").trim();
     if (!note || this.stopped) return "rejected";
-    if (remember) this.remember("note", note);
-    if (this.sendText(note)) return "sent";
-    this.pendingNotes.push(note);
-    return "queued";
+    const item = { text: note, remember, id };
+    this.pendingNotes.push(item);
+    this.flushNotes();
+    return this.activeNote === item ? "sent" : "queued";
+  }
+  finishNote(status) {
+    const note = this.activeNote;
+    this.activeNote = null;
+    if (note?.id) this.bus.emit("gemini.note", { id: note.id, status });
   }
   remember(type, text) {
     this.history.push({ type, text: String(text).slice(0, HISTORY_ENTRY_CHARS) });
@@ -238,6 +253,11 @@ class GeminiLiveClient {
   }
   // 現場喊停：這一輪剩下的語音與逐字稿丟棄，晚到的 tool 結果也不得讓模型接著講。
   stopSpeaking() {
+    this.finishNote("interrupted");
+    for (const note of this.pendingNotes) {
+      if (note.id) this.bus.emit("gemini.note", { id: note.id, status: "cancelled" });
+    }
+    this.pendingNotes = [];
     if (this.responsePending) { this.suppressAudio = true; this.replied = true; }
     this.playbackPending = false;
     this.gestureUsed = false;
@@ -245,17 +265,19 @@ class GeminiLiveClient {
   }
   clearMemory() { this.pendingNotes = []; this.history = []; }
   recap() {
-    let entries = [...this.history];
-    // 這次開場就會送出的環節與備註不算「先前紀錄」。
-    if (this.pendingSegmentContext) entries.splice(entries.map((entry) => entry.type).lastIndexOf("segment"), 1);
-    entries = entries.filter((entry) => !(entry.type === "note" && this.pendingNotes.some((note) => note.startsWith(entry.text))));
-    const lines = entries.map((entry) => `- ${entry.type === "segment" ? "進行過環節" : "現場備註"}：${entry.text}`);
+    const lines = this.history.map((entry) => `- ${entry.type === "segment" ? "進行過環節" : "現場備註"}：${entry.text}`);
     while (lines.join("\n").length > HISTORY_TOTAL_CHARS) lines.shift();
     return lines.length ? ["【本場活動先前紀錄，僅供記憶，不要主動複述或回應】", ...lines].join("\n") : "";
   }
   flushNotes() {
-    if (!this.pendingNotes.length || this.pendingSegmentContext || this.responsePending || this.playbackPending) return;
-    if (this.sendText(this.pendingNotes.join("\n"))) this.pendingNotes = [];
+    if (this.pendingSegmentContext || this.responsePending || this.playbackPending || this.inputActive || this.backupActive) return;
+    this.finishNote("finished");
+    const note = this.pendingNotes[0];
+    if (!note || !this.sendText(note.text)) return;
+    this.activeNote = this.pendingNotes.shift();
+    if (note.remember) this.remember("note", note.text);
+    if (note.id) this.bus.emit("gemini.note", { id: note.id, status: "sent" });
+    this.bus.emit("gemini.response-pending", {});
   }
   sendAudioNow(bytes) { this.send({ realtimeInput: { audio: { mimeType: "audio/pcm;rate=16000", data: bytesToBase64(bytes) } } }); }
   log(text) {
@@ -284,14 +306,17 @@ class GeminiLiveClient {
     if (note) this.log(`← ${note}`);
     if (message.serverContent?.turnComplete) { this.turnSeq += 1; this.audioLogged = false; }
     if (message.setupComplete) {
+      clearTimeout(this.setupTimer);
       this.ready = true;
       this.failures = 0;
       if (!this.resumptionHandle) this.sendInitialContext(socket);
       this.bus.emit("gemini.connected", { model: GEMINI_LIVE_MODEL });
       // 環節切換重連：初始情境已當成歷史送出（不會觸發回覆），這裡再送環節提示讓 Nami 開口。
-      // 排隊中的備註併在同一輪，避免後送的訊息打斷前一段回覆。
-      const opening = [this.pendingSegmentContext, ...this.pendingNotes].filter(Boolean).join("\n");
-      if (opening && this.sendText(opening)) { this.pendingSegmentContext = ""; this.pendingNotes = []; }
+      if (this.pendingSegmentContext && this.sendText(this.pendingSegmentContext)) {
+        this.remember("segment", this.pendingSegmentLabel);
+        this.pendingSegmentContext = "";
+        this.bus.emit("gemini.segment-sent", {});
+      }
       this.lastSentAt = Date.now();
       this.startKeepalive();
     }
@@ -309,6 +334,7 @@ class GeminiLiveClient {
     }
     if (content) {
       if (content.interrupted) {
+        this.finishNote("interrupted");
         this.suppressAudio = false;
         this.playbackPending = false;
         this.gestureUsed = false;
@@ -319,11 +345,12 @@ class GeminiLiveClient {
         this.bus.emit("gemini.interrupted", {});
       }
       const audioParts = content.modelTurn?.parts?.filter((part) => part.inlineData?.data && part.inlineData.mimeType?.startsWith("audio/pcm")) || [];
-      const playAudio = !content.interrupted && !this.inputActive && !this.suppressAudio;
+      const playAudio = !this.backupActive && !content.interrupted && !this.inputActive && !this.suppressAudio;
       if (audioParts.length && !content.interrupted) this.replied = true;
       if (audioParts.length && playAudio) for (const part of audioParts) {
         this.turnHadAudio = true;
         this.responsePending = true;
+        if (!this.playbackPending && this.activeNote?.id) this.bus.emit("gemini.note", { id: this.activeNote.id, status: "playing" });
         this.playbackPending = true;
         const rate = Number(/(?:^|;)rate=(\d+)/.exec(part.inlineData.mimeType)?.[1]) || AUDIO_OUTPUT_RATE;
         this.bus.emit("gemini.audio", { bytes: base64ToBytes(part.inlineData.data), sampleRate: rate });
@@ -466,7 +493,9 @@ class GeminiLiveClient {
   }
   handleClose(socket, event) {
     if (socket !== this.socket || this.stopped) return;
-    this.log(`close code=${event.code} reason=${event.reason || ""}`);
+    clearTimeout(this.setupTimer);
+    this.finishNote("interrupted");
+    this.log(`close code=${event.code}`);
     this.stopKeepalive();
     this.resetSessionState();
     this.socket = null;

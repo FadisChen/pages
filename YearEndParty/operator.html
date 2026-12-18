@@ -23,6 +23,7 @@
         <input id="roomInput" type="text" inputmode="text" autocapitalize="off" autocomplete="off" placeholder="輸入房號，例如 yep-8f3k2a">
         <button type="submit" id="connectButton" class="op-primary-button">連線</button>
       </form>
+      <button id="cancelRetry" type="button" class="op-link-button" hidden>取消連線</button>
       <p class="op-hint op-hint-small">連線時會請求麥克風權限，請允許——這支手機接下來就是收音用的遙控器。</p>
     </section>
 
@@ -33,6 +34,8 @@
         <button type="button" id="disconnectButton" class="op-link-button">離線</button>
       </div>
 
+      <p id="health" class="op-hint" role="status">投影端已配對</p>
+      <p id="timing" class="op-hint"></p>
       <button type="button" id="restartButton" class="op-primary-button op-restart-button" hidden>重新連線 Nami</button>
 
       <button type="button" id="pttButton" class="op-ptt-button" aria-pressed="false" disabled>
@@ -48,9 +51,15 @@
 
       <div class="op-segment-block">
         <p class="op-block-title">環節切換</p>
+        <div id="navigation"><button type="button" id="prevSegment">上一環節</button><button type="button" id="nextSegment">下一環節</button></div>
         <div class="op-segment-grid" id="segmentGrid"></div>
       </div>
 
+      <details class="tools">
+        <summary>救場語音 · 本機播放</summary>
+        <p>會停止目前語音、取消排隊備註。請先在投影端產生並試音。</p>
+        <div id="rescue"></div>
+      </details>
       <div class="op-quick-grid" id="quickGrid"></div>
 
       <form id="noteForm" class="op-note-form">
@@ -58,7 +67,16 @@
         <textarea id="noteInput" rows="3" maxlength="2000" placeholder="現場備註／得獎名單（可多行貼上）……" autocomplete="off" disabled></textarea>
         <button type="submit" class="op-link-button">送出</button>
       </form>
+      <details class="tools">
+        <summary>得獎名單播報</summary>
+        <label>獎項<input id="award" maxlength="80"></label>
+        <label>一行一位，可用括號標示讀音<textarea id="names" rows="4" maxlength="1600"></textarea></label>
+        <button type="button" id="preview">預覽名單</button>
+        <div id="winners"></div>
+        <p>播放結束只代表該輪已結束，請核對實際念出的姓名。</p>
+      </details>
     </section>
+    <section class="tools" id="receipts" hidden><strong>本場送出紀錄</strong><div id="records" aria-live="polite"></div></section>
   </div>
 
   <div class="toast-region" id="toastRegion" aria-live="assertive" aria-atomic="true"></div>

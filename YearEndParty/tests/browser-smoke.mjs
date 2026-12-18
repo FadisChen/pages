@@ -25,7 +25,7 @@ window.Peer = class extends Events {
     conn.send = data => window.sent.push(data.type === 'audio' ? { ...data, bytes: Array.from(data.bytes) } : data);
     conn.close = () => { conn.open = false; conn.emit('close'); };
     window.connection = conn;
-    setTimeout(() => conn.emit('open'), 0);
+    setTimeout(() => { conn.emit('open'); conn.emit('data', {type:'pair-ok'}); }, 0);
     return conn;
   }
   destroy() { this.destroyed = true; this.emit('close'); }
@@ -37,6 +37,26 @@ const server = createServer(async (req, res) => {
     if (!target.startsWith(resolve(repo) + sep)) { res.writeHead(403).end(); return; }
     let body = await readFile(target);
     if (pathname.endsWith("operator.html")) body = Buffer.from(body.toString().replace(/<script src="https:[^"]*peerjs[^\n]*<\/script>/, `<script>${fakePeer}</script>`));
+    if (pathname.endsWith("stage.html")) {
+      const wav = Buffer.alloc(4844);
+      wav.write("RIFF"); wav.writeUInt32LE(wav.length - 8, 4); wav.write("WAVEfmt ", 8);
+      wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+      wav.writeUInt32LE(24000, 24); wav.writeUInt32LE(48000, 28); wav.writeUInt16LE(2, 32);
+      wav.writeUInt16LE(16, 34); wav.write("data", 36); wav.writeUInt32LE(4800, 40);
+      const mock = `<script>${fakePeer}
+        const originalFetch = window.fetch;
+        window.requests = 0;
+        window.fetch = async (url, options) => {
+          if (!String(url).startsWith("https://generativelanguage.googleapis.com/")) return originalFetch(url, options);
+          window.requests++;
+          return Response.json({ steps: [{ type: "model_output", content: [{ type: "audio", data: "${wav.toString("base64")}" }] }] });
+        };
+      </script>`;
+      body = Buffer.from(body.toString().replace(/<script src="https:[^"]*"><\/script>/g, "").replace("<body>", "<body>" + mock));
+    }
+    if (pathname.endsWith("avatar-scene.js")) body = Buffer.from(body.toString()
+      .replace(/^import .* from "three.*$/gm, "").replace(/^import .* from "@pixiv.*$/gm, "")
+      .replace(/class VRMAvatarController[\s\S]*?function formatClock/, "class VRMAvatarController { outputLevel = 0; update() {} dispose() {} }\nfunction formatClock"));
     res.setHeader("Content-Type", ({ ".js": "text/javascript", ".mjs": "text/javascript", ".html": "text/html", ".css": "text/css", ".svg": "image/svg+xml" })[extname(target)] || "application/octet-stream");
     res.end(body);
   } catch { res.writeHead(404).end(); }
@@ -84,12 +104,12 @@ try {
   console.log("Loading operator UI and real AudioWorklet");
   await call("Page.navigate", { url: `http://127.0.0.1:${port}/YearEndParty/operator.html` });
   for (let i = 0; i < 50; i++) {
-    if (await evaluate("document.querySelectorAll('.segment-button').length === 6")) break;
+    if (await evaluate("document.getElementById('connectForm') && document.readyState === 'complete'")) break;
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   await evaluate("document.getElementById('roomInput').value = 'yep-test'; document.getElementById('connectForm').requestSubmit()");
   for (let i = 0; i < 50; i++) {
-    if (await evaluate("Boolean(window.connection)")) break;
+    if (await evaluate("Boolean(window.connection) && !controlPanel.hidden")) break;
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   assert.ok(await evaluate("Boolean(window.connection)"), "Microphone / worklet / pairing did not initialize");
@@ -100,13 +120,13 @@ try {
   await new Promise(resolve => setTimeout(resolve, 450));
   await evaluate("document.getElementById('pttButton').dispatchEvent(new PointerEvent('pointerup', {pointerId:1, pointerType:'touch', bubbles:true}))");
   await new Promise(resolve => setTimeout(resolve, 150));
-  const messages = await evaluate("sent");
+  const messages = await evaluate("sent.filter(m => m.type !== 'ping')");
   assert.deepEqual(messages[0], { type: "ptt", active: true });
   assert.deepEqual(messages.at(-1), { type: "ptt", active: false });
   assert.ok(messages.slice(1, -1).length > 5);
   assert.ok(messages.slice(1, -1).every(frame => frame.type === "audio" && frame.bytes.length <= 640 && frame.bytes.length % 2 === 0));
   await evaluate("connection.emit('data', {type:'transcript', role:'user', text:'下一個環節是頒獎'}); connection.emit('data', {type:'connection', status:'reconnecting'})");
-  assert.equal(await evaluate("document.getElementById('lastHeard').textContent"), "下一個環節是頒獎");
+  assert.equal(await evaluate("document.getElementById('lastHeard').textContent"), "尚未收音");
   assert.equal(await evaluate("document.getElementById('pttButton').disabled"), true);
   await evaluate("connection.emit('data', {type:'connection', status:'connected'}); document.getElementById('pttButton').dispatchEvent(new PointerEvent('pointerdown', {pointerId:2, pointerType:'touch', bubbles:true}))");
   await new Promise(resolve => setTimeout(resolve, 150));
@@ -115,11 +135,60 @@ try {
   assert.equal(await evaluate("document.getElementById('pttButton').disabled"), true);
   assert.equal(await evaluate("document.getElementById('pttButton').getAttribute('aria-pressed')"), "false");
   assert.equal(await evaluate("document.getElementById('controlPanel').hidden"), false);
-  assert.deepEqual(await evaluate("sent.at(-1)"), { type: "ptt", active: false });
+  assert.deepEqual(await evaluate("sent.filter(m => m.type !== 'ping').at(-1)"), { type: "ptt", active: false });
+  await evaluate("connection.emit('data',{type:'connection',status:'connected'}); connection.emit('data',{type:'rundown-sync',schemaVersion:1,segments:[{id:'a',label:'開場',context:'開始'}]}); nextSegment.click(); nextSegment.click()");
+  assert.equal(await evaluate("sent.filter(m=>m.type==='segment').length"), 1);
+  await evaluate("connection.emit('data',{type:'segment-ack',status:'sent',id:'a'}); award.value='頭獎'; names.value='小明'; preview.click(); winners.querySelector('button').click()");
+  assert.equal(await evaluate("sent.filter(m=>m.type==='note').length"), 1);
+  await evaluate("connection.emit('data',{type:'note-ack',id:sent.find(m=>m.type==='note').id,status:'queued'})");
+  assert.match(await evaluate("records.textContent"), /排隊中/);
   await evaluate("document.getElementById('disconnectButton').click()");
   assert.equal(await evaluate("document.getElementById('controlPanel').hidden"), true);
+  assert.match(await evaluate("records.textContent"), /未確認/);
+  await evaluate("connectForm.requestSubmit()");
+  await waitFor("!controlPanel.hidden && sent.some(m => m.type === 'note-query')");
+  await evaluate("connection.emit('close'); cancelRetry.click()");
+  assert.equal(await evaluate("cancelRetry.hidden && controlPanel.hidden"), true);
+  async function waitFor(expression) {
+    for (let i = 0; i < 60; i++) {
+      if (await evaluate(expression)) return;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    assert.fail(expression + " " + JSON.stringify(errors));
+  }
+  const stage = "http://127.0.0.1:" + port + "/YearEndParty/stage.html";
+  await call("Page.navigate", { url: stage });
+  await waitFor("document.querySelector('#ttsStatus')?.textContent.includes('5/5')");
+  assert.equal(await evaluate("requests"), 0);
+  assert.equal(await evaluate("fetch(backupDownloads.firstChild.href).then(r=>r.blob()).then(b=>b.size > 48000)"), true);
+  await evaluate("apiKey.value='fake-test'; apiKey.dispatchEvent(new Event('input',{bubbles:true})); generateBackup.click()");
+  await waitFor("!generateBackup.disabled && backupGrid.children.length === 5");
+  assert.equal(await evaluate("requests"), 5);
+  assert.equal(await evaluate("JSON.stringify(localStorage).includes('fake-test')"), false);
+  assert.equal(await evaluate("JSON.stringify(sessionStorage).includes('fake-test')"), true);
+  await evaluate("clearKey.click()");
+  assert.equal(await evaluate("JSON.stringify(sessionStorage).includes('fake-test')"), false);
+  await evaluate("window.beforeReload=true");
+  await call("Page.reload");
+  await waitFor("!window.beforeReload && document.querySelectorAll('#backupGrid button').length === 5");
+  await waitFor("document.querySelectorAll('#backupDownloads a').length === 5");
+  assert.equal(await evaluate("new Set([...backupDownloads.children].map(a=>a.download)).size"), 5);
+  assert.equal(await evaluate("fetch(backupDownloads.firstChild.href).then(r=>r.blob()).then(b=>b.slice(0,4).text())"), "RIFF");
+  assert.equal(await evaluate("requests"), 0);
+  await evaluate("backupGrid.firstChild.click()");
+  await waitFor("stageCard.dataset.state==='speaking'");
+  await waitFor("stageCard.dataset.state==='idle'");
+  await call("Page.navigate", { url: "http://127.0.0.1:" + port + "/YearEndParty/nami-handbook.html" });
+  await waitFor("document.querySelectorAll('#toc-list a').length===13");
+  for (const width of [390, 1366]) {
+    await call("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile: width < 500 });
+    assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+    assert.equal(await evaluate("[...document.querySelectorAll('a[href^=\"#\"]')].every(a=>document.querySelector(a.hash))"), true);
+  }
+  await waitFor("document.querySelectorAll('pre.mermaid svg').length === 7");
+  assert.equal(await evaluate("document.querySelectorAll('pre.mermaid .error-icon').length"), 0);
   assert.deepEqual(errors, []);
-  console.log(`PASS: Edge microphone/worklet, ${messages.length - 2} ordered PCM frames, PTT release, readiness, transcript and disconnect`);
+  console.log(`PASS: Edge microphone/worklet, ${messages.length - 2} ordered PCM frames, PTT release, readiness, transcript, note receipts, stage TTS cache, playback and handbook layout`);
 } finally {
   socket?.close();
   browser.kill();

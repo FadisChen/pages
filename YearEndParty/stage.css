@@ -186,3 +186,9 @@ body.stage-pip-body .stage-visual { position: fixed; inset: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+#backupGrid { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; }
+#backupGrid button, #unpair, #stopLocal { padding:9px 12px; color:var(--ink); border:1px solid var(--line); border-radius:8px; background:var(--paper); cursor:pointer; }
+#backupGrid button:disabled { opacity:.5; }
+#backupDownloads { display:flex; flex-wrap:wrap; gap:8px 14px; margin-bottom:12px; }
+#backupDownloads a { color:var(--ink); font-size:14px; padding:5px 0; }

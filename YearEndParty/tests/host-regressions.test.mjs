@@ -17,7 +17,7 @@ const stripImports = source => source.replace(/^import[\s\S]*?;\r?\n/gm, "");
 function loadPage(name, extra = {}) {
   const scene = stripImports(readFileSync(new URL("avatar-scene.js", root), "utf8")).replace(/^export .*$/m, "");
   let source = stripImports(readFileSync(new URL(name, root), "utf8"));
-  source = source.replace(/  if \(document.readyState[\s\S]*$/, "globalThis.page = { App, EventBus, GeminiLiveClient, GeminiAudioPlayer, VRMAvatarController };\n})();");
+  source = source.replace(/  if \(document.readyState[\s\S]*$/, "globalThis.page = { PeerLink: typeof PeerLink === 'undefined' ? null : PeerLink, App, EventBus, GeminiLiveClient, GeminiAudioPlayer, VRMAvatarController };\n})();");
   const context = vm.createContext({ ...emotions, ...gestures, ...transcript, ...shared,
     document: { addEventListener() {} }, window: { addEventListener() {} }, WebSocket: { OPEN: 1 },
     setTimeout, clearTimeout, performance, Uint8Array, ArrayBuffer, DataView, atob, btoa, ...extra,
@@ -33,7 +33,7 @@ function fixture(name) {
   let stops = 0;
   const element = { addEventListener() {}, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {} };
   const app = Object.assign(Object.create(App.prototype), {
-    bus, ui: new Proxy({}, { get: () => element }), callActive: true, pttActive: false,
+    bus, receipts: new Map(), ui: new Proxy({}, { get: () => element }), callActive: true, pttActive: false,
     stateMachine: { toThinking() {}, toListening() {}, toSpeaking() {}, transition() {}, toIdle() {} },
     audioPlayer: { enqueue: (bytes) => played.push(...bytes), stop: () => stops++, getContext: () => ({}) },
     lipSync: { reset() {} }, transcript: { add() {}, clearPartial() {} },
@@ -442,7 +442,7 @@ for (const page of ["app.js", "stage.js"]) {
     f.client.switchSegment = text => { calls.push(text); return true; };
     f.app.activateSegment({ id: "lucky_draw", label: "抽獎", context: "[環節切換] 抽獎" });
     assert.deepEqual(calls, ["[環節切換] 抽獎"]);
-    if (page === "stage.js") assert.deepEqual({ ...sent.at(-1) }, { type: "segment-ack", id: "lucky_draw" });
+    if (page === "stage.js") assert.deepEqual({ ...sent.at(-1) }, { type: "segment-ack", status: "switching", id: "lucky_draw" });
     f.app.callActive = false;
     f.app.activateSegment({ id: "closing", label: "尾聲", context: "x" });
     assert.equal(calls.length, 1);
@@ -619,7 +619,10 @@ test("stage uses the loaded JSON rundown and syncs it to the operator", () => {
   f.client.switchSegment = text => { switched.push(text); return true; };
   f.app.handlePeerData({ type: "segment", id: "custom" });
   assert.deepEqual(switched, ["請宣布自訂環節開始。"]);
+  assert.equal(f.app.currentSegmentId, "");
+  f.app.bus.emit("gemini.segment-sent", {});
   assert.equal(f.app.currentSegmentId, "custom");
+  assert.equal(messages.at(-1).status, "sent");
   assert.equal(messages.at(-1).type, "segment-ack");
 });
 
@@ -644,7 +647,7 @@ test("leaving picture-in-picture moves the existing scene without stopping speec
   assert.equal(f.app.pipWindow, null);
 });
 
-test("a note sent while reconnecting is queued and delivered with the segment prompt", () => {
+test("a note sent while reconnecting is queued and delivered after the segment prompt", () => {
   const f = fixture("stage.js"), acks = [];
   f.app.peerLink.send = message => acks.push(message);
   f.client.connect = () => {};
@@ -654,7 +657,10 @@ test("a note sent while reconnecting is queued and delivered with the segment pr
   const next = { readyState: 1, send: raw => f.sent.push(JSON.parse(raw)), close() {} };
   f.client.socket = next;
   f.client.handleMessage(next, { setupComplete: {} });
-  assert.equal(f.sent.at(-1).clientContent.turns[0].parts[0].text, "[環節切換] 抽獎\n得獎者：小明");
+  assert.equal(f.sent.at(-1).clientContent.turns[0].parts[0].text, "[環節切換] 抽獎");
+  assert.equal(f.client.pendingNotes.length, 1);
+  f.client.handleMessage(next, { serverContent: { turnComplete: true } });
+  assert.equal(f.sent.at(-1).clientContent.turns[0].parts[0].text, "得獎者：小明");
   assert.equal(f.client.pendingNotes.length, 0);
   f.client.disconnect(false);
 });
@@ -669,7 +675,9 @@ test("notes are acknowledged, rejected without a call, and flushed once idle", (
   f.client.handleMessage(f.socket, { serverContent: { turnComplete: true } });
   assert.equal(f.sent.at(-1).clientContent.turns[0].parts[0].text, "A");
   f.app.handlePeerData({ type: "note", text: "B" });
-  assert.equal(acks.at(-1).status, "sent");
+  assert.equal(acks.at(-1).status, "queued");
+  f.client.handleMessage(f.socket, { serverContent: { turnComplete: true } });
+  assert.equal(f.sent.at(-1).clientContent.turns[0].parts[0].text, "B");
   f.app.callActive = false;
   f.app.handlePeerData({ type: "note", text: "C" });
   assert.equal(acks.at(-1).status, "rejected");
@@ -678,6 +686,7 @@ test("notes are acknowledged, rejected without a call, and flushed once idle", (
 test("remote restart only revives a call the stage has already started", () => {
   const f = fixture("stage.js"), messages = [];
   let starts = 0;
+  f.app.startedOnce = true;
   f.app.peerLink.send = message => messages.push(message);
   f.app.startCall = () => starts++;
   f.app.handlePeerData({ type: "restart" });
@@ -720,7 +729,9 @@ test("a new segment session recalls earlier segments and notes without repeating
   };
   f.client.switchSegment("[環節切換] 抽獎", "抽獎");
   assert.deepEqual(open(), ["環境資訊", "[環節切換] 抽獎"]);
+  f.client.handleMessage(f.client.socket, { serverContent: { turnComplete: true } });
   f.client.sendNote("得獎者：小明");
+  f.client.handleMessage(f.client.socket, { serverContent: { turnComplete: true } });
   f.app.handlePeerData({ type: "note", text: "快捷暖場", quick: true });
   f.client.switchSegment("[環節切換] 尾聲", "尾聲");
   const [context, opening] = open();
@@ -755,4 +766,150 @@ test("quick notes are validated and optional", () => {
   assert.throws(() => shared.normalizeShowConfig({ schemaVersion: 1, segments, quickNotes: [{ label: "x" }] }), /快捷台詞/);
   const config = JSON.parse(readFileSync(new URL("config/show-config.json", root), "utf8"));
   assert.equal(shared.normalizeShowConfig(config).quickNotes.length, 3);
+});
+
+test("only an open channel with the owner's token can replace the remote", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { PeerLink, EventBus } = loadPage("stage.js", { setTimeout, clearTimeout });
+  const link = new PeerLink(new EventBus());
+  function channel(token) {
+    const handlers = {};
+    const conn = { metadata: { token }, on: (name, cb) => handlers[name] = cb,
+      send(data) { this.last = data; }, close() { this.closed = true; handlers.close(); },
+      openNow() { this.open = true; handlers.open(); } };
+    link.attachDataConnection(conn);
+    return conn;
+  }
+  const owner = crypto.randomUUID();
+  const first = channel(owner);
+  first.openNow();
+  const other = channel(crypto.randomUUID());
+  assert.equal(link.dataConn, first);
+  other.openNow();
+  assert.equal(other.last.type, "pair-rejected");
+  assert.equal(link.dataConn, first);
+  const again = channel(owner);
+  assert.equal(first.closed, undefined);
+  again.openNow();
+  assert.ok(first.closed);
+  assert.equal(link.dataConn, again);
+  link.unpair();
+  assert.equal(link.dataConn, null);
+  const replacement = channel(crypto.randomUUID());
+  replacement.openNow();
+  assert.equal(replacement.last.type, "pair-ok");
+});
+
+test("five taps produce one segment only after successful setup and end resets it", async () => {
+  const f = fixture("stage.js");
+  let connections = 0;
+  f.client.connect = () => connections++;
+  for (let i = 0; i < 5; i++) f.app.activateSegment({ id: "id" + i, context: "opening", label: "first" });
+  assert.equal(connections, 1);
+  assert.equal(f.client.recap(), "");
+  f.client.socket = f.socket;
+  f.client.handleMessage(f.socket, { setupComplete: {} });
+  assert.equal(f.app.currentSegmentId, "id0");
+  assert.match(f.client.recap(), /first/);
+  await f.app.endCall();
+  assert.equal(f.app.currentSegmentId, "");
+  assert.equal(f.client.recap(), "");
+});
+
+test("note receipts survive queries, duplicates and actual audio drain", () => {
+  const f = fixture("stage.js"), messages = [];
+  f.app.peerLink.send = m => messages.push(m);
+  for (const id of ["a", "b", "b", "c"]) f.app.handlePeerData({ type: "note", id, text: id });
+  assert.equal(f.sent.length, 1);
+  f.client.handleMessage(f.socket, { serverContent: audio });
+  f.client.handleMessage(f.socket, { serverContent: { turnComplete: true } });
+  assert.equal(f.sent.length, 1);
+  f.app.handlePeerData({ type: "note-query", id: "a" });
+  assert.equal(messages.at(-1).status, "playing");
+  f.app.bus.emit("audio.drained", {});
+  assert.equal(f.app.receipts.get("a"), "finished");
+  assert.equal(f.app.receipts.get("b"), "sent");
+  f.client.handleMessage(f.socket, { serverContent: { turnComplete: true } });
+  assert.deepEqual(f.sent.map(m => m.clientContent.turns[0].parts[0].text), ["a", "b", "c"]);
+  f.app.handlePeerData({ type: "note", id: "d", text: "stop" });
+  f.app.stopSpeaking();
+  assert.equal(f.app.receipts.get("c"), "interrupted");
+  assert.equal(f.app.receipts.get("d"), "cancelled");
+  assert.equal(f.client.pendingNotes.length, 0);
+});
+
+test("unresponsive setup closes only the pending socket and retries", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  class Socket { close() { this.closed = true; } }
+  t.mock.property(globalThis, "WebSocket", Socket);
+  const f = fixture("stage.js");
+  f.client.ready = false;
+  f.client.connect(false);
+  const socket = f.client.socket;
+  t.mock.timers.tick(15000);
+  assert.equal(socket.closed, true);
+  assert.equal(f.client.failures, 1);
+  t.mock.timers.tick(1000);
+  assert.ok(f.client.socket && f.client.socket !== socket);
+  f.client.disconnect(false);
+});
+
+test("segment timing and instructions are optional and validated", () => {
+  const config = { schemaVersion: 1, segments: [{ id: "a", label: "A", context: "go", durationMinutes: 2, operatorHint: "cue" }] };
+  assert.deepEqual(shared.normalizeShowConfig(config).segments, config.segments);
+  config.segments[0].durationMinutes = -1;
+  assert.throws(() => shared.normalizeShowConfig(config));
+});
+
+test("Gemini TTS requests the Live voice and individual styled lines without storing interactions", async t => {
+  const { synthesize, LINES } = await import("../backup-tts.js");
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.match(url, /v1beta\/interactions$/);
+    const body = JSON.parse(options.body);
+    assert.equal(body.model, "gemini-3.8-flash-tts");
+    assert.equal(body.store, false);
+    assert.equal(body.generation_config.speech_config[0].voice, "Aoede");
+    const part = body.input[0].content[0];
+    assert.match(part.annotations[0].style, /台灣華語/);
+    calls.push(part.text);
+    return Response.json({ steps: [{ type: "model_output", content: [{ type: "audio", data: "AQI=" }] }] });
+  });
+  for (const text of Object.values(LINES)) assert.deepEqual([...new Uint8Array(await synthesize("mock", "aoede", text))], [1, 2]);
+  assert.deepEqual(calls, Object.values(LINES));
+});
+
+test("emergency stop clears a pending segment before setup completes", () => {
+  const f = fixture("stage.js");
+  f.client.connect = () => {};
+  f.app.activateSegment({ id: "next", label: "Next", context: "never say this" });
+  f.app.stopSpeaking();
+  f.client.socket = f.socket;
+  f.client.handleMessage(f.socket, { setupComplete: {} });
+  assert.equal(f.client.recap(), "");
+  assert.ok(!f.sent.some(message => JSON.stringify(message).includes("never say this")));
+  f.client.disconnect(false);
+});
+
+test("a reconnect sends the current Gemini status with remaining retry delay", () => {
+  const f = fixture("stage.js"), messages = [];
+  f.app.peerLink.send = m => messages.push(m);
+  f.app.setPeerStatus = f.app.setPairPanelVisible = () => {};
+  f.app.connectionStatus = "reconnecting";
+  f.app.retryAt = Date.now() + 2500;
+  f.app.bus.emit("peerlink.connected", {});
+  assert.equal(messages[0].status, "reconnecting");
+  assert.ok(messages[0].retryIn > 0 && messages[0].retryIn <= 2500);
+});
+
+test("a TTS failure never silently falls back to another voice or local synthesis", async t => {
+  const { synthesize } = await import("../backup-tts.js");
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    return new Response(null, { status: 429 });
+  });
+  await assert.rejects(synthesize("", "aoede", "test"), /金鑰/);
+  await assert.rejects(synthesize("key", "aoede", "test"), /429/);
+  assert.equal(calls, 1);
 });

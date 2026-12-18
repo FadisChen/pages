@@ -55,7 +55,16 @@ function normalizeShowConfig(raw) {
     if (!label || label.length > MAX_LABEL_LENGTH) throw new Error(`環節 ${id} 的標題無效。`);
     if (!context || context.length > MAX_CONTEXT_LENGTH) throw new Error(`環節 ${id} 的提示文字無效。`);
     ids.add(id);
-    return { id, label, context };
+    const segment = { id, label, context };
+    if (item.durationMinutes !== undefined) {
+      if (!Number.isInteger(item.durationMinutes) || item.durationMinutes < 1) throw new Error("環節時間須為正整數分鐘。");
+      segment.durationMinutes = item.durationMinutes;
+    }
+    if (item.operatorHint !== undefined) {
+      if (typeof item.operatorHint !== "string") throw new Error("操作提示須為文字。");
+      segment.operatorHint = item.operatorHint.trim();
+    }
+    return segment;
   });
   const quickNotes = (Array.isArray(raw.quickNotes) ? raw.quickNotes : []).map((item, index) => {
     const label = String(item?.label || "").trim();

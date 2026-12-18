@@ -3,9 +3,11 @@ import { GeminiAudioPlayer } from "./audio-player.js";
 import { DEFAULT_USER_SYSTEM_PROMPT } from "./host-config.js";
 import { EMOTIONS, STATES, STATE_LABELS, EventBus, AvatarStateMachine, LipSyncEngine, VRMAvatarController, formatClock } from "./avatar-scene.js";
 import { collectSessionContext } from "./session-context.js";
-import { randomRoomCode, createPeer } from "./webrtc-link.js";
+import { loadClip, LINES } from "./backup-tts.js";
+import { BACKUPS, randomRoomCode, createPeer } from "./webrtc-link.js";
 import { DEFAULT_SHOW_CONFIG, loadShowConfig, resolveSegment } from "./show-config.js";
-import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice } from "./voice-list.js";
+import { readSettings, storeSettings } from "./host-settings.js";
+import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice-list.js";
 
 // stage.js — 投影端筆電使用：只負責顯示 Avatar、連線 Gemini Live、播放語音（接會場音響）。
 // 不做任何現場控制——push-to-talk 與 Rundown 環節切換的指令，全部來自手機（operator.html）
@@ -32,6 +34,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       this.roomCode = "";
       this.dataConn = null;
       this.savedRoom = "";
+      try { this.owner = sessionStorage.getItem(ROOM_KEY + ".owner"); } catch { this.owner = null; }
       this.roomRetries = 0;
       this.closing = false;
     }
@@ -45,9 +48,19 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       try { this.peer?.destroy(); } catch (_) { /* already destroyed */ }
     }
     openPeer(id) {
-      const peer = createPeer(id);
+      if (this.closing) return;
+      let peer;
+      try { peer = createPeer(id); }
+      catch (error) { this.bus.emit("peerlink.error", error); return; }
+      const deadline = setTimeout(() => {
+        if (this.closing || this.peer !== peer || peer.open) return;
+        peer.destroy();
+        if (this.roomRetries++ < ROOM_RETRY_LIMIT) this.openPeer(id);
+        else this.bus.emit("peerlink.error", new Error("建立房號逾時，請確認網路後重新整理。"));
+      }, 15000);
       this.peer = peer;
       peer.on("open", (peerId) => {
+        clearTimeout(deadline);
         this.roomCode = peerId;
         this.roomRetries = 0;
         try { sessionStorage.setItem(ROOM_KEY, peerId); } catch (_) { /* storage may be blocked */ }
@@ -56,6 +69,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       peer.on("connection", (conn) => this.attachDataConnection(conn));
       peer.on("error", (error) => {
         if (error?.type === "unavailable-id") {
+          clearTimeout(deadline);
           try { peer.destroy(); } catch (_) {}
           // 重新整理後，broker 可能還沒釋放原房號：先等一下再試，手機才不用重掃。
           if (id === this.savedRoom && this.roomRetries++ < ROOM_RETRY_LIMIT) setTimeout(() => this.openPeer(id), 2000);
@@ -66,11 +80,34 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       });
       peer.on("disconnected", () => { if (this.closing) return; this.bus.emit("peerlink.status", { status: "reconnecting" }); if (!peer.destroyed) peer.reconnect(); });
     }
+    unpair() {
+      const conn = this.dataConn;
+      this.dataConn = null;
+      this.revoked = this.owner;
+      this.owner = null;
+      try { sessionStorage.removeItem(ROOM_KEY + ".owner"); } catch {}
+      if (conn?.open) conn.send({ type: "pair-rejected", reason: "released" });
+      if (conn) setTimeout(() => conn.close(), 500);
+      this.bus.emit("peerlink.disconnected", {});
+    }
     attachDataConnection(conn) {
-      const previous = this.dataConn;
-      this.dataConn = conn;
-      if (previous) { previous.close(); this.bus.emit("peerlink.disconnected", {}); }
-      conn.on("open", () => { if (this.dataConn === conn) this.bus.emit("peerlink.connected", {}); });
+      const token = conn.metadata?.token;
+      const timer = setTimeout(() => { if (!conn.open) conn.close(); }, 15000);
+      conn.on("open", () => {
+        clearTimeout(timer);
+        if (typeof token !== "string" || token.length !== 36 || token === this.revoked || (this.owner && token !== this.owner)) {
+          conn.send({ type: "pair-rejected", reason: "locked" });
+          setTimeout(() => conn.close(), 500);
+          return;
+        }
+        this.owner = token;
+        try { sessionStorage.setItem(ROOM_KEY + ".owner", token); } catch {}
+        const previous = this.dataConn;
+        this.dataConn = conn;
+        if (previous) { previous.close(); this.bus.emit("peerlink.disconnected", {}); }
+        conn.send({ type: "pair-ok" });
+        this.bus.emit("peerlink.connected", {});
+      });
       conn.on("data", (data) => { if (this.dataConn === conn) this.bus.emit("peerlink.data", data); });
       conn.on("close", () => { if (this.dataConn !== conn) return; this.dataConn = null; this.bus.emit("peerlink.disconnected", {}); });
       conn.on("error", (error) => this.bus.emit("peerlink.error", error instanceof Error ? error : new Error(String(error?.message || error))));
@@ -85,7 +122,15 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
     constructor() {
       this.bus = new EventBus();
       this.ui = collectUI();
-      this.settings = loadSettings();
+      this.settings = readSettings(SETTINGS_KEY, DEFAULT_USER_SETTINGS);
+      this.remember = document.getElementById("rememberKey");
+      this.remember.checked = !!this.settings.remember;
+      document.getElementById("clearKey").onclick = () => {
+        this.ui.apiKey.value = "";
+        this.remember.checked = false;
+        this.saveSettings();
+      };
+      this.startedOnce = false;
       this.showConfig = DEFAULT_SHOW_CONFIG;
       this.showConfigReady = false;
       this.stateMachine = new AvatarStateMachine(this.bus);
@@ -101,6 +146,13 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       this.pttActive = false;
       this.currentSegmentId = "";
       this.hasEverPaired = false;
+      this.receipts = new Map();
+      this.setupBackup();
+      document.getElementById("unpair").onclick = () => {
+        if (!confirm("解除手機配對並開放其他手機連線？")) return;
+        this.peerLink.unpair();
+        this.setPairPanelVisible(true);
+      };
       this.lastFrame = performance.now();
       this.fps = 60;
       this.pipWindow = null;
@@ -119,12 +171,110 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       this.startRenderLoop();
       this.showConfigPromise = this.loadActivityConfig();
     }
+    setupBackup() {
+      this.backups = new Map();
+      const grid = document.getElementById("backupGrid");
+      const downloads = document.getElementById("backupDownloads");
+      const clearDownloads = () => {
+        for (const link of downloads.querySelectorAll("a")) URL.revokeObjectURL(link.href);
+        downloads.replaceChildren();
+      };
+      const generate = document.getElementById("generateBackup");
+      const report = document.getElementById("ttsStatus");
+      const refresh = async (generateAll = false) => {
+        const voice = this.callActive ? this.gemini.config?.voice || this.ui.voice.value : this.ui.voice.value;
+        const key = this.ui.apiKey.value.trim();
+        if (generateAll && !key) { report.textContent = "請先填入 Gemini API key。"; return; }
+        if (!generateAll && this.backupVoice === voice) return;
+        this.backupVoice = voice;
+        const token = this.backupToken = Symbol();
+        generate.disabled = true;
+        if (!generateAll) {
+          this.backups.clear();
+          grid.replaceChildren();
+          clearDownloads();
+        }
+        report.textContent = voice + " · 載入中";
+        try {
+          const context = new OfflineAudioContext(1, 1, 24000);
+          for (const [id, label] of Object.entries(BACKUPS)) {
+            if (token !== this.backupToken) return;
+            if (generateAll) report.textContent = voice + " · 產生中 " + label;
+            const clip = await loadClip(context, voice, id, generateAll ? key : "");
+            if (token !== this.backupToken) return;
+            if (!clip) continue;
+            this.backups.set(id, clip);
+            const button = grid.querySelector('[data-clip="' + id + '"]') || document.createElement("button");
+            button.dataset.clip = id;
+            button.textContent = label;
+            button.title = LINES[id];
+            button.onclick = () => this.playBackup(id);
+            if (!button.isConnected) grid.append(button);
+          }
+          report.textContent = voice + " · 已載入 " + this.backups.size + "/5，請逐段試聽。";
+        } catch (error) {
+          if (token === this.backupToken) report.textContent = "救場語音載入失敗：" + error.message;
+        } finally {
+          if (token === this.backupToken) {
+            generate.disabled = false;
+            clearDownloads();
+            for (const [id, clip] of this.backups) {
+              const link = document.createElement("a");
+              link.href = URL.createObjectURL(new Blob([clip.wav], { type: "audio/wav" }));
+              link.download = "nami-" + voice + "-" + id + ".wav";
+              link.textContent = "下載 " + BACKUPS[id] + " WAV";
+              downloads.append(link);
+            }
+          }
+        }
+      };
+      this.refreshBackup = refresh;
+      generate.onclick = () => refresh(true);
+      this.ui.voice.addEventListener("input", () => refresh());
+      document.getElementById("stopLocal").onclick = () => this.stopSpeaking();
+      this.bus.on("audio.drained", () => {
+        if (!this.gemini.backupActive) return;
+        this.gemini.backupActive = false;
+        this.callActive ? this.stateMachine.toListening() : this.stateMachine.toIdle();
+        this.gemini.flushNotes();
+      });
+      const checks = document.getElementById("checks");
+      setInterval(() => {
+        if (!this.ui.settingsDialog.open) return;
+        checks.textContent = [this.ui.modelStatus.textContent, "Gemini " + this.ui.connectionBadge.textContent,
+          "流程 " + (this.configFallback ? "使用內建設定" : this.showConfigReady ? "已驗證" : "載入中"),
+          "語音 " + this.backups.size + "/5", this.ui.peerBadge.textContent,
+          this.peerLink.dataConn?.open ? this.mobileCheck : ""].filter(Boolean).join(" · ");
+      }, 1000);
+    }
+    async playBackup(id) {
+      const clip = this.backups.get(id);
+      if (!clip || this.pttActive || this.switching) {
+        this.peerLink.send({ type: "notice", text: "語音未就緒或正在收音、切換環節。" });
+        return;
+      }
+      try {
+        const context = await this.audioPlayer.ensureContext();
+        if (context.state !== "running") throw new Error();
+        this.stopSpeaking();
+        this.gemini.backupActive = true;
+        this.lipSync.attach();
+        this.stateMachine.toListening();
+        this.audioPlayer.enqueue(clip.bytes, clip.rate);
+        this.stateMachine.toSpeaking();
+      } catch {
+        this.gemini.backupActive = false;
+        this.peerLink.send({ type: "notice", text: "請先在投影端點選救場語音試音。" });
+        this.showError("請在投影端確認音訊輸出。");
+      }
+    }
     async loadActivityConfig() {
-      const loaded = await loadShowConfig({ onError: (error) => this.showError(`活動設定檔無法載入，已使用內建預設：${error.message}`) });
+      const loaded = await loadShowConfig({ onError: (error) => { this.configFallback = true; this.showError(`活動設定檔無法載入，已使用內建預設：${error.message}`); } });
       this.showConfig = loaded;
       this.showConfigReady = true;
       this.settings.userSystemPrompt = loaded.host.userSystemPrompt;
       this.applySettings();
+      this.refreshBackup();
       this.sendRundownSync();
     }
     bindEvents() {
@@ -141,6 +291,16 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       this.bus.on("avatar.ready", () => { this.ui.modelStatus.textContent = "VRM / READY"; });
       this.bus.on("avatar.error", (error) => { this.ui.modelStatus.textContent = "VRM / ERROR"; this.showError(`VRM 載入失敗：${error.message || error}`, true); });
 
+      this.bus.on("gemini.note", ({ id, status }) => this.ackNote(id, status));
+      this.bus.on("gemini.segment-sent", () => {
+        const segment = this.switching;
+        if (!segment) return;
+        this.switching = null;
+        this.currentSegmentId = segment.id;
+        this.segmentStarted = Date.now();
+        this.ui.currentSegmentLabel.textContent = segment.label;
+        this.peerLink.send({ type: "segment-ack", id: segment.id, status: "sent", elapsed: 0 });
+      });
       this.bus.on("gemini.status", ({ status, retryIn }) => {
         if (status === "failed" && this.callActive) this.abortCall();
         this.setConnectionStatus(status, retryIn);
@@ -149,20 +309,20 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       this.bus.on("gemini.disconnected", () => this.setConnectionStatus("offline"));
       this.bus.on("gemini.error", (error) => this.showError(error.message));
       this.bus.on("gemini.input-start", () => { this.audioPlayer.stop(); this.lipSync.reset(); });
-      this.bus.on("gemini.connection-lost", () => { this.pttActive = false; this.audioPlayer.stop(); this.lipSync.reset(); this.resetEmotion(); });
+      this.bus.on("gemini.connection-lost", () => { this.pttActive = false; if (this.gemini.backupActive) return; this.audioPlayer.stop(); this.lipSync.reset(); this.resetEmotion(); });
       this.bus.on("gemini.avatar-emotion", ({ emotion }) => { this.bus.emit("avatar.emotion", { emotion }); });
       this.bus.on("gemini.user-transcript", (text) => { this.stateMachine.toThinking(); this.turnComplete = false; this.peerLink.send({ type: "transcript", role: "user", text }); });
       this.bus.on("gemini.model-transcript", (text) => { this.peerLink.send({ type: "transcript", role: "model", text }); });
       this.bus.on("gemini.audio", ({ bytes, sampleRate }) => { this.audioPlayer.enqueue(bytes, sampleRate); });
       this.bus.on("gemini.response-pending", () => { this.turnComplete = false; });
       this.bus.on("gemini.audio-turn", () => { this.stateMachine.toSpeaking(); this.turnComplete = false; });
-      this.bus.on("gemini.interrupted", () => { this.audioPlayer.stop(); this.lipSync.reset(); this.resetEmotion(); this.stateMachine.transition(STATES.INTERRUPTED); this.stateMachine.toListening(); });
+      this.bus.on("gemini.interrupted", () => { if (this.gemini.backupActive) return; this.audioPlayer.stop(); this.lipSync.reset(); this.resetEmotion(); this.stateMachine.transition(STATES.INTERRUPTED); this.stateMachine.toListening(); });
       this.bus.on("gemini.turn-complete", () => { this.turnComplete = true; this.peerLink.send({ type: "turn-complete" }); });
 
       this.bus.on("peerlink.ready", ({ roomCode }) => this.showRoomCode(roomCode));
       this.bus.on("peerlink.connected", () => {
         this.hasEverPaired = true; this.setPeerStatus(true); this.setPairPanelVisible(false);
-        this.peerLink.send({ type: "connection", status: this.gemini.isConnected() ? "connected" : "offline" });
+        this.peerLink.send({ type: "connection", status: this.connectionStatus || "offline", retryIn: Math.max(0, (this.retryAt || 0) - Date.now()) });
         this.peerLink.send({ type: "status", state: this.stateMachine.state });
         this.sendRundownSync();
       });
@@ -172,41 +332,66 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
     }
     handlePeerData(message) {
       if (!message || typeof message !== "object") return;
-      if (message.type !== "audio") console.log(`[nami] stage ← operator ${JSON.stringify(message)}`);
+      if (message.type === "ping") {
+        this.mobileCheck = (message.mic ? "麥克風可用" : "請檢查麥克風") + (Number.isFinite(message.rtt) ? " · " + message.rtt + " ms" : "");
+        this.peerLink.send({ type: "pong", at: message.at, backups: [...this.backups.keys()], backupActive: !!this.gemini.backupActive });
+        return;
+      }
+      if (message.type === "play-backup") { this.playBackup(message.id); return; }
+      if (message.type === "note-query") {
+        const status = this.receipts.get(message.id);
+        this.peerLink.send({ type: "note-ack", id: message.id, status: status || "unknown" });
+        return;
+      }
       if (message.type === "ptt") { message.active ? this.startPtt() : this.stopPtt(); return; }
       if (message.type === "audio") {
         const bytes = message.bytes instanceof ArrayBuffer ? new Uint8Array(message.bytes) : message.bytes;
         if (this.pttActive && bytes instanceof Uint8Array && bytes.byteLength <= 640 && bytes.byteLength % 2 === 0) this.gemini.sendAudio(bytes);
         return;
       }
-      if (message.type === "segment") { const segment = resolveSegment(this.showConfig, message.id); if (segment) this.activateSegment(segment); return; }
-      if (message.type === "note") { this.deliverNote(message.text, message.quick); return; }
+      if (message.type === "segment") {
+        const segment = resolveSegment(this.showConfig, message.id);
+        if (segment) this.activateSegment(segment);
+        else this.peerLink.send({ type: "segment-ack", status: "failed", id: message.id });
+        return;
+      }
+      if (message.type === "note") { this.deliverNote(message.text, message.quick, message.id); return; }
       if (message.type === "stop") { this.stopSpeaking(); return; }
       if (message.type === "restart") this.restartCall();
     }
     stopSpeaking() {
-      if (!this.callActive) return;
+      this.gemini.backupActive = false;
+      if (this.switching) {
+        this.peerLink.send({ type: "segment-ack", status: "failed", id: this.switching.id });
+        this.switching = null;
+        this.gemini.pendingSegmentContext = "";
+      }
       this.gemini.stopSpeaking();
+      this.peerLink.send({ type: "turn-complete" });
       this.audioPlayer.stop();
       this.lipSync.reset();
       this.resetEmotion();
-      this.stateMachine.toListening();
+      this.callActive ? this.stateMachine.toListening() : this.stateMachine.toIdle();
     }
-    deliverNote(raw, quick = false) {
+    ackNote(id, status, text) {
+      if (id) this.receipts.set(id, status);
+      this.peerLink.send({ type: "note-ack", id, status, text: id ? undefined : text });
+    }
+    deliverNote(raw, quick = false, id) {
       const text = String(raw || "").trim();
-      if (!text) return;
-      const status = this.callActive ? this.gemini.sendNote(text, { remember: !quick }) : "rejected";
+      if (id && this.receipts.has(id)) return this.ackNote(id, this.receipts.get(id));
+      const status = this.callActive ? this.gemini.sendNote(text, { remember: !quick, id }) : "rejected";
       if (status === "sent") this.stateMachine.toThinking();
-      this.peerLink.send({ type: "note-ack", status, text });
+      if (!id || status !== "sent") this.ackNote(id, status, text);
     }
     restartCall() {
       if (this.callActive) return;
       // 沒有使用者手勢不能建立 AudioContext，所以只能重啟「曾在投影端按過開始」的通話。
-      if (!this.audioPlayer.getContext()) { this.peerLink.send({ type: "notice", text: "請先在投影端按一次「開始對話」。" }); return; }
+      if (!this.startedOnce || !this.audioPlayer.getContext()) { this.peerLink.send({ type: "notice", text: "請先在投影端按一次「開始對話」。" }); return; }
       this.startCall();
     }
     startPtt() {
-      if (this.pttActive) return;
+      if (this.pttActive || this.gemini.backupActive) return;
       if (!this.callActive || !this.gemini.isConnected()) { this.showError("尚未開始對話，無法送話。", true); return; }
       this.pttActive = true;
       this.gemini.activityStart();
@@ -219,17 +404,21 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       this.stateMachine.toThinking();
     }
     activateSegment(segment) {
-      this.currentSegmentId = segment.id;
-      this.ui.currentSegmentLabel.textContent = segment.label;
-      // 每個環節重新連線：用全新 session 承接該環節，避免長連線與舊對話累積。
-      if (this.callActive && this.gemini.switchSegment(segment.context, segment.label)) {
-        this.stateMachine.toThinking();
-        this.peerLink.send({ type: "segment-ack", id: segment.id });
+      if (this.switching) return;
+      if (this.callActive && !this.pttActive && !this.gemini.backupActive && this.gemini.isConnected() && !this.gemini.pendingNotes.length && !this.gemini.activeNote) {
+        this.switching = segment;
+        this.peerLink.send({ type: "segment-ack", status: "switching", id: segment.id });
+        if (this.gemini.switchSegment(segment.context, segment.label)) {
+          this.stateMachine.toThinking();
+          return;
+        }
+        this.switching = null;
       }
+      this.peerLink.send({ type: "segment-ack", status: "failed", id: segment.id });
     }
     sendRundownSync() {
       if (!this.showConfigReady) return;
-      this.peerLink.send({ type: "rundown-sync", schemaVersion: this.showConfig.schemaVersion, segments: this.showConfig.segments, quickNotes: this.showConfig.quickNotes, currentId: this.currentSegmentId });
+      this.peerLink.send({ type: "rundown-sync", schemaVersion: this.showConfig.schemaVersion, segments: this.showConfig.segments, quickNotes: this.showConfig.quickNotes, currentId: this.currentSegmentId, elapsed: this.segmentStarted ? Date.now() - this.segmentStarted : 0, switching: this.switching?.id });
     }
     applySettings() {
       ensureVoiceOption(this.ui.voice, this.settings.voice);
@@ -244,7 +433,8 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
         apiKey: this.ui.apiKey.value.trim(),
         femaleVoiceOnly: true,
       };
-      try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings)); } catch (_) { /* storage may be blocked */ }
+      try { storeSettings(SETTINGS_KEY, this.settings, this.remember.checked); }
+      catch { this.showError("瀏覽器無法更新金鑰儲存設定。"); }
     }
     // gemini-4-live 的聲音有 2000 多種，按需向 Voices API 載入，依語言挑選。
     async loadVoiceList() {
@@ -254,6 +444,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       try {
         const result = await populateVoiceControls({ apiKey: this.ui.apiKey.value.trim(), voiceSelect: this.ui.voice, languageSelect: this.ui.voiceLang });
         this.saveSettings();
+        this.refreshBackup();
         this.showToast(`已載入 ${result.count} 種聲音（${result.languages} 種語言）。`);
       } catch (error) {
         this.showError(error.message || "聲音清單載入失敗。", true);
@@ -268,11 +459,12 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       return { apiKey, voice: this.ui.voice.value, userSystemPrompt };
     }
     async startCall() {
-      if (this.callActive) return;
+      if (this.callActive || this.gemini.backupActive) return;
       await (this.showConfigPromise || Promise.resolve());
       const config = this.collectConfig();
       if (!config.apiKey) { this.showError("請先點擊右上角設定 icon 貼上 Gemini API key。", true); this.openSettings(); this.ui.apiKey.focus(); return; }
       this.saveSettings();
+      this.startedOnce = true;
       const callToken = ++this.callToken;
       this.callActive = true;
       this.sessionStartedAt = performance.now();
@@ -286,6 +478,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
         const sessionContext = await collectSessionContext();
         if (!this.callActive || callToken !== this.callToken) return;
         this.gemini.start({ ...config, sessionContext });
+        this.refreshBackup?.();
         this.stateMachine.toListening();
       } catch (error) {
         if (!this.callActive || callToken !== this.callToken) return;
@@ -294,18 +487,29 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       }
     }
     async endCall() {
+      this.stopSpeaking();
+      this.switching = null;
       this.gemini.clearMemory();
+      this.receipts.clear();
+      this.currentSegmentId = "";
+      this.segmentStarted = 0;
+      this.ui.currentSegmentLabel.textContent = "未開始";
+      this.sendRundownSync();
+      this.peerLink.send({ type: "show-ended" });
       await this.abortCall();
     }
     async abortCall() {
+      if (this.switching) this.peerLink.send({ type: "segment-ack", status: "failed", id: this.switching.id });
+      this.switching = null;
       this.callToken += 1;
       this.callActive = false;
       this.pttActive = false;
       this.gemini.disconnect();
-      this.audioPlayer.stop();
+      if (!this.gemini.backupActive) this.audioPlayer.stop();
       this.lipSync.reset();
       this.resetEmotion();
       this.stateMachine.toIdle();
+      this.refreshBackup?.();
       this.updateCallButton(false);
       this.sessionStartedAt = 0;
     }
@@ -401,6 +605,8 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       this.ui.callButtonLabel.textContent = label;
     }
     setConnectionStatus(status, retryIn) {
+      this.connectionStatus = status;
+      this.retryAt = Date.now() + (retryIn || 0);
       const label = { connected: "CONNECTED", connecting: "CONNECTING", reconnecting: "RECONNECTING", failed: "FAILED", offline: "OFFLINE" }[status] || String(status).toUpperCase();
       this.ui.connectionBadge.textContent = label;
       this.ui.connectionBadge.dataset.status = status;
@@ -465,7 +671,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       this.ui.outputLevelValue.textContent = `${Math.round(output * 100)}%`;
       this.ui.outputLevelBar.style.width = `${Math.round(output * 100)}%`;
       if (this.sessionStartedAt) { const seconds = Math.floor((now - this.sessionStartedAt) / 1000); this.ui.sessionClock.textContent = formatClock(seconds); } else this.ui.sessionClock.textContent = "00:00";
-      if (this.callActive && this.turnComplete && !this.gemini.responsePending && !this.gemini.inputActive && !this.audioPlayer.isPlaying() && (state === STATES.SPEAKING || state === STATES.THINKING)) { this.stateMachine.toListening(); this.resetEmotion(); }
+      if (!this.gemini.backupActive && this.callActive && this.turnComplete && !this.gemini.responsePending && !this.gemini.inputActive && !this.audioPlayer.isPlaying() && (state === STATES.SPEAKING || state === STATES.THINKING)) { this.stateMachine.toListening(); this.resetEmotion(); }
     }
     resetEmotion() { this.bus.emit("avatar.emotion", { emotion: "neutral" }); this.bus.emit("avatar.gesture-reset", {}); }
   }
@@ -480,15 +686,6 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
     };
   }
 
-  function loadSettings() {
-    try {
-      const localSaved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "null");
-      const saved = { ...DEFAULT_USER_SETTINGS, ...(localSaved && typeof localSaved === "object" ? localSaved : {}) };
-      return { voice: toFemaleVoice(saved), userSystemPrompt: saved.userSystemPrompt || DEFAULT_USER_SYSTEM_PROMPT, apiKey: saved.apiKey };
-    } catch (_) {
-      return { ...DEFAULT_USER_SETTINGS };
-    }
-  }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => new App(), { once: true });
   else new App();

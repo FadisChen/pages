@@ -92,9 +92,11 @@
             <div class="dialog-heading"><div><p class="eyebrow">SESSION SETUP</p><h2 id="settingsTitle">連線設定</h2></div><button class="icon-button dialog-close" id="closeSettings" type="button" aria-label="關閉連線設定" title="關閉連線設定">×</button></div>
           <form id="settingsForm" class="settings-form">
             <div class="field-group">
-              <label for="apiKey">Gemini API key <small>儲存在此瀏覽器</small></label>
+              <label for="apiKey">Gemini API key <small>預設僅此分頁</small></label>
               <div class="input-with-action"><input id="apiKey" name="apiKey" type="password" placeholder="貼上 AIza… 金鑰" autocomplete="off" spellcheck="false"><button type="button" id="toggleKey" aria-label="顯示或隱藏 API key">show</button></div>
-              <p class="field-hint">開發測試使用，會保存至 localStorage。正式環境請改用 ephemeral token，勿把永久金鑰放進 production bundle。</p>
+              <label><input type="checkbox" id="rememberKey"> 在此瀏覽器記住金鑰</label>
+              <button type="button" id="clearKey">清除已儲存金鑰</button>
+              <p class="field-hint">共用電腦請勿勾選。清除後已建立的通話仍會使用原金鑰，請結束對話。</p>
             </div>
             <div class="field-group"><label for="voice">Voice</label><select id="voice" name="voice"><option value="zephyr">Zephyr</option><option value="kore">Kore</option><option value="leda">Leda</option><option value="aoede" selected>Aoede</option><option value="callirrhoe">Callirrhoe</option><option value="autonoe">Autonoe</option><option value="despina">Despina</option><option value="erinome">Erinome</option><option value="laomedeia">Laomedeia</option><option value="achernar">Achernar</option><option value="gacrux">Gacrux</option><option value="vindemiatrix">Vindemiatrix</option><option value="sulafat">Sulafat</option></select></div>
             <div class="field-group"><label for="voiceLang">聲音語言 <small>只列女聲</small></label><div class="input-with-action"><select id="voiceLang" aria-label="聲音語言"><option value="">尚未載入</option></select><button type="button" id="loadVoices">載入清單</button></div><p class="field-hint">需先填 API key；載入完整女聲清單後先選語言，再從上方 Voice 挑選，下次連線生效。</p></div>

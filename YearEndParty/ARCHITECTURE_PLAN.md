@@ -1,5 +1,52 @@
 # YearEndParty 語音修復與架構改善 Plan
 
+## 現行架構（2026-12-18）
+
+✅ [雙機協定](./nami-handbook.html#s2) 定義配對、逾時、狀態與訊息。投影端是本場狀態來源，手機負責收音、操作及監看。單機共用 Live、播放和設定模組。
+
+```mermaid
+flowchart LR
+    O[手機 PTT 與控制台] <-->|有序 WebRTC| S[投影端]
+    S <-->|Bidi WebSocket| G[gemini-4-live]
+    S -->|五句固定台詞| T[gemini-3.8-flash-tts]
+    T -->|WAV| C[Cache Storage]
+    C -->|預先解碼| A[Web Audio]
+    G -->|PCM| A
+    A --> V[VRM 嘴型及音響]
+```
+
+```mermaid
+sequenceDiagram
+    participant O as 手機
+    participant S as 投影端
+    participant G as Gemini Live
+    O->>S: 配對憑證
+    S-->>O: pair-ok 與目前流程
+    O->>S: segment
+    S-->>O: switching
+    S->>G: 新 session 與 setup
+    G-->>S: setupComplete
+    S->>G: 本場回顧及環節提示
+    S-->>O: sent 並開始計時
+    O->>S: note
+    S-->>O: queued
+    G-->>S: 回合結束
+    S->>S: 等待 audio.drained
+    S->>G: 下一筆備註
+    S-->>O: sent
+    O->>S: play-backup
+    S->>S: 停止播放、取消佇列、播放快取
+```
+
+- Gemini setup 超過 15 秒視為連線失敗。連續三次失敗結束當前通話，保留配對及未送出的備註。手機重連會收到目前狀態、剩餘倒數、環節及已過時間。
+- 新增事件 gemini.segment-sent 在提示送出後更新環節與歷史。gemini.note 依 ID 轉發狀態。回合結束和實際播放完畢都成立才繼續，不以收到工具呼叫當成播放結束。
+- 緊急停止與救場會取消排隊並停止播放。手動結束另清除環節、回顧、收據及已連線手機上的名單。投影端重新整理會遺失記憶體資料，保留同分頁配對與本機快取。
+- 🟡 模擬測試與會場驗收分開記錄於 [TEST_PLAN.md](./TEST_PLAN.md)。⬜ 全流程預審語音仍屬後續項目。
+
+## 🔄 2026-09-11 設計與診斷紀錄
+
+下文保留當時模型與里程碑，現行版本以本節為準。
+
 檢查日期：2026-09-11。範圍：`index.html/app.js`、`operator.html/operator.js`、`stage.html/stage.js` 與語音共用模組。
 
 ## 建議與前提
