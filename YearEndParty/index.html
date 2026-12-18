@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f7f6f1">
-  <meta name="description" content="尾牙主持人 Nami（示意原型）— Gemini Live + VRM Avatar，由工作人員 push-to-talk 操控的虛擬尾牙司儀。">
-  <title>尾牙主持人 Nami（原型）</title>
+  <meta name="description" content="尾牙主持人 Luna（示意原型）— Gemini Live + Luna Avatar，由工作人員 push-to-talk 操控的虛擬尾牙司儀。">
+  <title>尾牙主持人 Luna（原型）</title>
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css">
 </head>
@@ -29,20 +29,20 @@
           <div class="stage-grid" aria-hidden="true"></div>
           <div class="stage-orbit orbit-one" aria-hidden="true"></div>
           <div class="stage-orbit orbit-two" aria-hidden="true"></div>
-          <div class="stage-visual" id="stageVisual" aria-label="左右拖曳旋轉角色">
+          <div class="stage-visual" id="stageVisual" aria-label="Luna 主持舞台">
             <div class="visual-state-pill" id="visualStatePill"><span class="state-glyph" aria-hidden="true"></span><span id="avatarStateLabel">待機中</span></div>
             <div class="visual-metric" aria-label="Gemini 回覆音量">
               <span class="metric-caption">VOICE ENERGY</span>
               <span class="metric-value" id="outputLevelValue">0%</span>
               <span class="metric-line"><i id="outputLevelBar"></i></span>
             </div>
-            <canvas id="avatarCanvas" width="800" height="800" aria-label="SpringSnow 動畫角色（重用 Avatar 資料夾內的 VRM 模型）"></canvas>
+            <canvas id="avatarCanvas" width="800" height="800" aria-label="Luna 動畫角色"></canvas>
             <div class="stage-signal" aria-hidden="true">
               <span class="signal-ring ring-a"></span><span class="signal-ring ring-b"></span><span class="signal-ring ring-c"></span>
               <span class="signal-center"></span>
             </div>
             <span class="visual-coordinate coord-top" id="currentSegmentLabel">尚未選擇環節</span>
-            <span class="visual-coordinate coord-bottom" id="modelStatus">VRM / LOADING</span>
+            <span class="visual-coordinate coord-bottom" id="modelStatus">Luna / LOADING</span>
           </div>
           <div class="stage-footer">
             <div>
@@ -56,7 +56,7 @@
 
         <section class="rundown-card panel-card" aria-label="尾牙 Rundown 環節切換">
           <div class="panel-heading"><div><p class="eyebrow">RUNDOWN</p><h2>環節切換</h2></div></div>
-          <p class="panel-hint">由工作人員手動切換，Nami 不會自己更換環節。切換時會用文字告訴 Nami 目前狀況，語音只用來下達實際要她講的內容。</p>
+          <p class="panel-hint">由工作人員手動切換，Luna 不會自己更換環節。切換時會用文字告訴 Luna 目前狀況，語音只用來下達實際要她講的內容。</p>
           <div class="rundown-bar" id="rundownBar" role="group" aria-label="切換目前尾牙環節"></div>
         </section>
       </section>
@@ -64,7 +64,7 @@
       <aside class="control-column" aria-label="主持控制台">
         <section class="identity-card">
           <div class="identity-avatar" aria-hidden="true"><span></span></div>
-          <div class="identity-copy"><h2>Nami</h2><p>今天的尾牙主持人</p></div>
+          <div class="identity-copy"><h2>Luna</h2><p>今天的尾牙主持人</p></div>
           <span class="identity-status" id="connectionBadge">OFFLINE</span>
         </section>
 
@@ -72,16 +72,16 @@
           <button class="primary-button" id="startCall" type="button" aria-label="開始對話" aria-pressed="false" title="開始對話"><span class="button-icon" id="callButtonIcon" aria-hidden="true">◉</span><span id="callButtonLabel">開始對話</span></button>
         </div>
 
-        <button class="ptt-button" id="pttButton" type="button" aria-pressed="false" disabled title="按住＝送話給 Nami，放開＝輪到 Nami 開口">
+        <button class="ptt-button" id="pttButton" type="button" aria-pressed="false" disabled title="按住＝送話給 Luna，放開＝輪到 Luna 開口">
           <span class="button-icon" aria-hidden="true">●</span><span id="pttLabel">按住說話</span>
         </button>
-        <p class="panel-hint ptt-hint">按住＝把麥克風送給 Nami 聽；放開＝結束這一輪、輪到 Nami 回應（手動語音活動偵測，Gemini 不會自己判斷你講完了沒）。</p>
+        <p class="panel-hint ptt-hint">按住＝把麥克風送給 Luna 聽；放開＝結束這一輪、輪到 Luna 回應（手動語音活動偵測，Gemini 不會自己判斷你講完了沒）。</p>
 
         <section class="conversation-card panel-card">
           <div class="panel-heading"><div><p class="eyebrow">LIVE TRANSCRIPT</p></div><span class="session-clock" id="sessionClock">00:00</span></div>
           <div class="transcript" id="transcript" role="log" aria-live="polite" aria-relevant="additions text"></div>
           <form class="composer" id="textForm">
-            <label class="sr-only" for="textInput">傳送文字給 Nami（也可用來送出現場備註）</label>
+            <label class="sr-only" for="textInput">傳送文字給 Luna（也可用來送出現場備註）</label>
             <input id="textInput" type="text" placeholder="現場備註／文字訊息……" autocomplete="off">
             <button type="submit" aria-label="傳送文字">↗</button>
           </form>
@@ -100,7 +100,7 @@
             </div>
             <div class="field-group"><label for="voice">Voice</label><select id="voice" name="voice"><option value="zephyr">Zephyr</option><option value="kore">Kore</option><option value="leda">Leda</option><option value="aoede" selected>Aoede</option><option value="callirrhoe">Callirrhoe</option><option value="autonoe">Autonoe</option><option value="despina">Despina</option><option value="erinome">Erinome</option><option value="laomedeia">Laomedeia</option><option value="achernar">Achernar</option><option value="gacrux">Gacrux</option><option value="vindemiatrix">Vindemiatrix</option><option value="sulafat">Sulafat</option></select></div>
             <div class="field-group"><label for="voiceLang">聲音語言 <small>只列女聲</small></label><div class="input-with-action"><select id="voiceLang" aria-label="聲音語言"><option value="">尚未載入</option></select><button type="button" id="loadVoices">載入清單</button></div><p class="field-hint">需先填 API key；載入完整女聲清單後先選語言，再從上方 Voice 挑選，下次連線生效。</p></div>
-            <div class="field-group"><label for="userSystemPrompt">主持人設定 <small>下次連線生效</small></label><textarea id="userSystemPrompt" name="userSystemPrompt" rows="6" spellcheck="false"></textarea><p class="field-hint">可調整 Nami 的主持風格與個性；環節流程、工具使用規則由程式固定，不會顯示在這裡。</p></div>
+            <div class="field-group"><label for="userSystemPrompt">主持人設定 <small>下次連線生效</small></label><textarea id="userSystemPrompt" name="userSystemPrompt" rows="6" spellcheck="false"></textarea><p class="field-hint">可調整 Luna 的主持風格與個性；環節流程、工具使用規則由程式固定，不會顯示在這裡。</p></div>
           </form>
           </div>
         </dialog>
@@ -111,15 +111,6 @@
 
   <div class="toast-region" id="toastRegion" aria-live="assertive" aria-atomic="true"></div>
   <noscript><div class="noscript-message">這個原型需要 JavaScript 才能啟動。請開啟 JavaScript 後重新整理。</div></noscript>
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://cdnjs.cloudflare.com/ajax/libs/three.js/0.180.0/three.module.min.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
-        "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.5.5/lib/three-vrm.module.min.js"
-      }
-    }
-  </script>
   <script type="module" src="./app.js"></script>
 </body>
 </html>

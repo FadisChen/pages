@@ -33,7 +33,7 @@ const SEGMENTS = DEFAULT_SHOW_CONFIG.segments;
 //   { type: "audio", bytes: Uint8Array }      16 kHz mono PCM16 LE，每包最多 640 bytes
 //   { type: "segment", id: "lucky_draw" }       切換 Rundown 環節
 //   { type: "note", id: "uuid", text: "...", quick?: true }  現場備註／文字訊息（quick：快捷台詞，不列入本場紀錄）
-//   { type: "stop" }                            立即停止 Nami 目前這段話
+//   { type: "stop" }                            立即停止 Luna 目前這段話
 //   { type: "restart" }                         通話失敗結束後，請投影端重新開始
 //
 // stage → operator 的訊息：

@@ -12,9 +12,9 @@ test("gestures wait for speech and expire if speech never arrives", () => {
   player.queue("nod", "one");
   assert.deepEqual(player.update(1, false), {});
   assert.equal(player.active, null);
-  assert.ok(Object.keys(player.update(.1, true)).includes("head"));
+  assert.ok(Object.keys(player.update(.1, true)).includes("nod"));
   player.reset(true);
-  player.queue("wave", "two");
+  player.queue("bow", "two");
   assert.deepEqual(player.update(9, false), {});
   assert.equal(player.pending, null);
 });
@@ -30,74 +30,31 @@ test("a completed turn keeps queued speech gestures but drops silent ones", () =
   }
 });
 
-test("all gestures remain bounded and return to the base pose", () => {
+test("only head motions are available and settle after playback", () => {
+  assert.deepEqual(AVATAR_GESTURES, ["nod", "shake_head", "tilt_head", "bow"]);
+  for (const gesture of ["wave", "present", "shrug", "hand_on_chest", "salute"]) {
+    assert.equal(normalizeAvatarGesture({ gesture }).ok, false);
+  }
   for (const gesture of AVATAR_GESTURES) {
     const player = new AvatarGesturePlayer();
     player.queue(gesture, gesture);
-    let movement = 0;
-    for (let frame = 0; frame < 240; frame++) {
-      for (const angles of Object.values(player.update(1 / 60, true))) {
-        assert.ok(angles.every(angle => Number.isFinite(angle) && Math.abs(angle) <= Math.PI));
-        movement += angles.reduce((sum, angle) => sum + Math.abs(angle), 0);
-      }
+    let moved = false;
+    for (let i = 0; i < 120; i++) {
+      const { nod = 0, lean = 0 } = player.update(1 / 60, true);
+      assert.ok(Math.abs(nod) <= 8 && Math.abs(lean) <= .012);
+      moved ||= gesture === "shake_head" ? lean !== 0 : nod > 0;
     }
-    assert.ok(movement > 1, gesture);
+    assert.ok(moved, gesture);
     assert.equal(player.active, null);
   }
 });
 
-test("new gestures use the intended bone groups", () => {
-  const expectedBones = {
-    bow: ["spine", "chest", "neck", "head"],
-    shrug: ["leftShoulder", "rightShoulder", "leftUpperArm", "rightUpperArm", "head"],
-    hand_on_chest: ["rightUpperArm", "rightLowerArm", "rightHand"],
-    salute: ["rightUpperArm", "rightLowerArm", "rightHand"],
-  };
-  for (const [gesture, bones] of Object.entries(expectedBones)) {
-    const player = new AvatarGesturePlayer();
-    player.queue(gesture, gesture);
-    const pose = player.update(.7, true);
-    for (const bone of bones) assert.ok(pose[bone], `${gesture} should animate ${bone}`);
-  }
-});
-
-test("interruption fades the current pose without advancing the gesture", () => {
+test("cancelling a matching tool call fades the active motion", () => {
   const player = new AvatarGesturePlayer();
-  player.queue("wave", "one");
-  const before = player.update(.6, true).rightLowerArm[1];
-  player.reset();
-  const after = player.update(.1, true).rightLowerArm[1];
-  assert.ok(after > 0 && after < before);
-  assert.deepEqual(player.update(.2, true), {});
-  assert.equal(player.active, null);
-});
-
-test("shrug mirrors the arms without reversing the palm roll", () => {
-  const player = new AvatarGesturePlayer();
-  player.queue("shrug", "shrug");
-  const pose = player.update(.7, true);
-  for (const segment of ["UpperArm", "LowerArm", "Hand"]) {
-    const [x, y, z] = pose[`right${segment}`];
-    const left = pose[`left${segment}`];
-    assert.ok(Math.abs(left[0] - x) < 1e-9);
-    assert.ok(Math.abs(left[1] + y) < 1e-9);
-    assert.ok(Math.abs(left[2] + z) < 1e-9);
-  }
-});
-
-test("salute holds still after reaching the forehead", () => {
-  const player = new AvatarGesturePlayer();
-  player.queue("salute", "salute");
-  const first = player.update(.7, true);
-  assert.deepEqual(player.update(.3, true), first);
-});
-
-test("waving moves the forearm about the elbow while keeping the wrist steady", () => {
-  const player = new AvatarGesturePlayer();
-  player.queue("wave", "wave");
-  const first = player.update(.5, true);
-  const second = player.update(.33, true);
-  assert.notDeepEqual(first.rightLowerArm, second.rightLowerArm);
-  assert.deepEqual(first.rightHand, second.rightHand);
-  assert.deepEqual(first.rightUpperArm, second.rightUpperArm);
+  player.queue("bow", "one");
+  const { nod } = player.update(.8, true);
+  player.cancel(["one"]);
+  const fade = player.update(.1, true);
+  assert.ok(fade.nod > 0 && fade.nod < nod);
+  assert.deepEqual(player.update(.16, true), {});
 });

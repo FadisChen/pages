@@ -2,18 +2,18 @@ import { MicrophoneInput } from "./microphone.js";
 import { GeminiLiveClient } from "./live-session.js";
 import { GeminiAudioPlayer } from "./audio-player.js";
 import { DEFAULT_USER_SYSTEM_PROMPT } from "./host-config.js";
-import { EMOTIONS, STATES, STATE_LABELS, EventBus, AvatarStateMachine, LipSyncEngine, VRMAvatarController, formatClock } from "./avatar-scene.js";
+import { EMOTIONS, STATES, STATE_LABELS, EventBus, AvatarStateMachine, LipSyncEngine, formatClock } from "./avatar-scene.js";
+import { LunaAvatarController } from "./luna-avatar-controller.js";
 import { collectSessionContext } from "./session-context.js";
 import { mergePartial, normalizeTranscript } from "./transcript.js";
 import { DEFAULT_SHOW_CONFIG, loadShowConfig } from "./show-config.js";
 import { readSettings, storeSettings } from "./host-settings.js";
 import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice-list.js";
 
-// 這個檔案是 web/Avatar/app.js 的分支版本：沿用同一套 VRM / Gemini Live / Lip Sync 架構，
+// 這個檔案是 web/Avatar/app.js 的分支版本：沿用同一套 Luna / Gemini Live / Lip Sync 架構，
 // 但把「使用者開麥克風、伺服器自動偵測講話起訖」改成「工作人員按住按鈕才送話（push-to-talk）」，
 // 並加入尾牙 Rundown 環節切換。Gemini、收音與播放使用 YearEndParty 共用模組；
-// emotion、session context、transcript 與 gesture 均由 YearEndParty 自己提供；VRM 模型與背景圖仍
-// 透過相對路徑共用既有二進位資產，避免在 repo 裡重複存放大型檔案。
+// emotion、session context、transcript 與 gesture 均由 YearEndParty 自己提供。
 
 (function () {
   "use strict";
@@ -31,7 +31,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
       if (merge && previous) { previous.text = mergePartial(previous.text, clean); previous.bubble.textContent = previous.text; this.scroll(); return; }
       const article = document.createElement("article");
       article.className = `message ${role}`;
-      const meta = document.createElement("span"); meta.className = "message-meta"; meta.textContent = role === "user" ? "STAFF" : role === "model" ? "NAMI" : "SYSTEM";
+      const meta = document.createElement("span"); meta.className = "message-meta"; meta.textContent = role === "user" ? "STAFF" : role === "model" ? "LUNA" : "SYSTEM";
       const bubble = document.createElement("div"); bubble.className = "message-bubble"; bubble.textContent = clean;
       article.append(meta, bubble); this.element.append(article);
       this.last.set(role, { element: article, bubble, text: clean });
@@ -60,7 +60,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
       this.audioPlayer = new GeminiAudioPlayer(this.bus);
       this.mic = new MicrophoneInput(this.audioPlayer, this.bus);
       this.lipSync = new LipSyncEngine(this.audioPlayer, this.bus);
-      this.avatar = new VRMAvatarController(this.ui.avatarCanvas, this.ui.stageVisual, this.bus);
+      this.avatar = new LunaAvatarController(this.ui.avatarCanvas, this.bus);
       this.gemini = new GeminiLiveClient(this.bus);
       this.transcript = new TranscriptView(this.ui.transcript);
       this.callActive = false;
@@ -73,6 +73,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
       this.fps = 60;
       this.buildRundownBar([]);
       this.bindEvents();
+      this.avatar.load();
       this.applySettings();
       this.updateCallButton(false);
       this.updatePttButton();
@@ -115,9 +116,9 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
       this.ui.loadVoices.addEventListener("click", () => this.loadVoiceList());
       this.ui.textForm.addEventListener("submit", (event) => { event.preventDefault(); this.sendText(); });
       this.bindPtt();
-      this.bus.on("avatar.loading", ({ progress }) => { this.ui.modelStatus.textContent = `VRM / ${progress > 0 ? `${Math.round(progress * 100)}%` : "LOADING"}`; });
-      this.bus.on("avatar.ready", () => { this.ui.modelStatus.textContent = "VRM / READY"; });
-      this.bus.on("avatar.error", (error) => { this.ui.modelStatus.textContent = "VRM / ERROR"; this.showError(`VRM 載入失敗：${error.message || error}`, true); });
+      this.bus.on("avatar.loading", ({ progress }) => { this.ui.modelStatus.textContent = `Luna / ${progress > 0 ? `${Math.round(progress * 100)}%` : "LOADING"}`; });
+      this.bus.on("avatar.ready", () => { this.ui.modelStatus.textContent = "Luna / READY"; });
+      this.bus.on("avatar.error", (error) => { this.ui.modelStatus.textContent = "Luna / ERROR"; this.showError(`Luna 載入失敗：${error.message || error}`, true); });
       this.bus.on("gemini.segment-sent", () => {
         if (this.switching) this.markSegment(this.switching);
         this.switching = null;
@@ -127,7 +128,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
         this.setConnectionStatus(status);
         this.updatePttButton();
       });
-      this.bus.on("gemini.connected", ({ model }) => { this.setConnectionStatus("connected"); this.stateMachine.toListening(); this.updatePttButton(); this.addSystem(`已連上 ${model.replace("-preview", "")}，請按住「按住說話」向 Nami 下指令，或用環節按鈕切換現場狀況。`); });
+      this.bus.on("gemini.connected", ({ model }) => { this.setConnectionStatus("connected"); this.stateMachine.toListening(); this.updatePttButton(); this.addSystem(`已連上 ${model.replace("-preview", "")}，請按住「按住說話」向 Luna 下指令，或用環節按鈕切換現場狀況。`); });
       this.bus.on("gemini.disconnected", () => { this.setConnectionStatus("offline"); this.updatePttButton(); });
       this.bus.on("gemini.error", (error) => this.showError(error.message));
       this.bus.on("gemini.input-start", () => { this.audioPlayer.stop(); this.lipSync.reset(); this.transcript.clearPartial("user"); });
@@ -142,7 +143,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
       this.bus.on("gemini.turn-complete", () => { this.turnComplete = true; this.transcript.clearPartial("model"); });
     }
     // Push-to-talk：用 Pointer Capture 確保放開時一定能收到 pointerup，
-    // 即使手指/滑鼠在按下後移出了按鈕範圍（做法跟 VRMAvatarController 的拖曳旋轉一致）。
+    // 即使手指/滑鼠在按下後移出了按鈕範圍。
     bindPtt() {
       const button = this.ui.pttButton;
       if (!button) return;
@@ -186,7 +187,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
       button.disabled = !enabled;
       button.classList.toggle("is-active", this.pttActive);
       button.setAttribute("aria-pressed", String(this.pttActive));
-      this.ui.pttLabel.textContent = this.pttActive ? "放開結束＋輪到 Nami" : "按住說話";
+      this.ui.pttLabel.textContent = this.pttActive ? "放開結束＋輪到 Luna" : "按住說話";
     }
     activateSegment(segment) {
       if (!this.callActive) { this.showError("請先開始對話，再切換環節。", true); return; }
@@ -312,7 +313,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
       this.transcript.add("user", text);
       this.ui.textInput.value = "";
       if (status === "sent") this.stateMachine.toThinking();
-      else this.addSystem("Nami 重新連線中，文字已排隊，恢復後自動送出。", false);
+      else this.addSystem("Luna 重新連線中，文字已排隊，恢復後自動送出。", false);
     }
     setEmotion(emotion) {
       if (!EMOTIONS.includes(emotion)) return;

@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f7f6f1">
-  <meta name="description" content="尾牙主持人 Nami — 手機遙控端，負責 push-to-talk 收音與 Rundown 環節切換。">
-  <title>尾牙主持人 Nami（遙控端）</title>
+  <meta name="description" content="尾牙主持人 Luna — 手機遙控端，負責 push-to-talk 收音與 Rundown 環節切換。">
+  <title>尾牙主持人 Luna（遙控端）</title>
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./operator.css">
 </head>
@@ -36,17 +36,17 @@
 
       <p id="health" class="op-hint" role="status">投影端已配對</p>
       <p id="timing" class="op-hint"></p>
-      <button type="button" id="restartButton" class="op-primary-button op-restart-button" hidden>重新連線 Nami</button>
+      <button type="button" id="restartButton" class="op-primary-button op-restart-button" hidden>重新連線 Luna</button>
 
       <button type="button" id="pttButton" class="op-ptt-button" aria-pressed="false" disabled>
         <span id="pttLabel">按住說話</span>
       </button>
       <div class="op-level-track"><i id="levelBar"></i></div>
-      <button type="button" id="stopButton" class="op-stop-button" disabled>停止 Nami</button>
-      <p class="op-hint">按住＝把麥克風送給 Nami 聽；放開＝結束這一輪、輪到 Nami 開口回應。</p>
+      <button type="button" id="stopButton" class="op-stop-button" disabled>停止 Luna</button>
+      <p class="op-hint">按住＝把麥克風送給 Luna 聽；放開＝結束這一輪、輪到 Luna 開口回應。</p>
       <div aria-live="polite">
-        <p class="op-hint">Nami 聽到：<span id="lastHeard">尚未收音</span></p>
-        <p class="op-hint">Nami 回覆：<span id="lastReply">尚無回覆</span></p>
+        <p class="op-hint">Luna 聽到：<span id="lastHeard">尚未收音</span></p>
+        <p class="op-hint">Luna 回覆：<span id="lastReply">尚無回覆</span></p>
       </div>
 
       <div class="op-segment-block">

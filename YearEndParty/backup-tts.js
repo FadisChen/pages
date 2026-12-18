@@ -8,7 +8,7 @@ export const LINES = {
   handover: "接下來，讓我們把時間交給現場主持人。",
 };
 const model = "gemini-3.8-flash-tts";
-const style = "台灣華語，台灣公司尾牙主持人 Nami，溫暖自然、親切有活力，像面對現場來賓說話。語速適中，重點稍作停頓，收尾俐落，不要廣告腔。";
+const style = "台灣華語，台灣公司尾牙主持人 Luna，溫暖自然、親切有活力，像面對現場來賓說話。語速適中，重點稍作停頓，收尾俐落，不要廣告腔。";
 
 export async function synthesize(key, voice, text) {
   if (!key || !voice || !text) throw new Error("請先設定金鑰與聲線。");

@@ -1,7 +1,9 @@
+import { pcmInputLevel } from "./microphone.js";
 import { GeminiLiveClient } from "./live-session.js";
 import { GeminiAudioPlayer } from "./audio-player.js";
 import { DEFAULT_USER_SYSTEM_PROMPT } from "./host-config.js";
-import { EMOTIONS, STATES, STATE_LABELS, EventBus, AvatarStateMachine, LipSyncEngine, VRMAvatarController, formatClock } from "./avatar-scene.js";
+import { EMOTIONS, STATES, STATE_LABELS, EventBus, AvatarStateMachine, LipSyncEngine, formatClock } from "./avatar-scene.js";
+import { LunaAvatarController } from "./luna-avatar-controller.js";
 import { collectSessionContext } from "./session-context.js";
 import { loadClip, LINES } from "./backup-tts.js";
 import { BACKUPS, randomRoomCode, createPeer } from "./webrtc-link.js";
@@ -14,7 +16,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
 // 與 16 kHz PCM 音訊一起透過同一條有序 WebRTC data channel 傳送。
 // 不在這台裝置上呼叫 getUserMedia()，也不重新取樣手機音訊。
 //
-// 這份檔案是 YearEndParty/app.js（單機測試版原型）的姊妹版本：VRM 渲染、Lip Sync、
+// 這份檔案是 YearEndParty/app.js（單機測試版原型）的姊妹版本：Luna 渲染、Lip Sync、
 // State Machine 沿用；Gemini Live 與播放使用共用模組。差異在「輸入來源」——
 // 從本機麥克風+本機按鈕，換成 WebRTC 遠端音訊+WebRTC 資料頻道指令。
 
@@ -136,7 +138,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
       this.stateMachine = new AvatarStateMachine(this.bus);
       this.audioPlayer = new GeminiAudioPlayer(this.bus);
       this.lipSync = new LipSyncEngine(this.audioPlayer, this.bus);
-      this.avatar = new VRMAvatarController(this.ui.avatarCanvas, this.ui.stageVisual, this.bus);
+      this.avatar = new LunaAvatarController(this.ui.avatarCanvas, this.bus);
       this.gemini = new GeminiLiveClient(this.bus);
       this.peerLink = new PeerLink(this.bus);
       this.callActive = false;
@@ -159,6 +161,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
       this.pipPlaceholder = null;
       this.loopGeneration = 0;
       this.bindEvents();
+      this.avatar.load();
       this.applySettings();
       this.updateCallButton(false);
       this.setPairPanelVisible(true);
@@ -221,7 +224,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
             for (const [id, clip] of this.backups) {
               const link = document.createElement("a");
               link.href = URL.createObjectURL(new Blob([clip.wav], { type: "audio/wav" }));
-              link.download = "nami-" + voice + "-" + id + ".wav";
+              link.download = "luna-" + voice + "-" + id + ".wav";
               link.textContent = "下載 " + BACKUPS[id] + " WAV";
               downloads.append(link);
             }
@@ -287,9 +290,9 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
       this.ui.settingsForm.addEventListener("input", () => this.saveSettings());
       this.ui.loadVoices.addEventListener("click", () => this.loadVoiceList());
 
-      this.bus.on("avatar.loading", ({ progress }) => { this.ui.modelStatus.textContent = `VRM / ${progress > 0 ? `${Math.round(progress * 100)}%` : "LOADING"}`; });
-      this.bus.on("avatar.ready", () => { this.ui.modelStatus.textContent = "VRM / READY"; });
-      this.bus.on("avatar.error", (error) => { this.ui.modelStatus.textContent = "VRM / ERROR"; this.showError(`VRM 載入失敗：${error.message || error}`, true); });
+      this.bus.on("avatar.loading", ({ progress }) => { this.ui.modelStatus.textContent = `Luna / ${progress > 0 ? `${Math.round(progress * 100)}%` : "LOADING"}`; });
+      this.bus.on("avatar.ready", () => { this.ui.modelStatus.textContent = "Luna / READY"; });
+      this.bus.on("avatar.error", (error) => { this.ui.modelStatus.textContent = "Luna / ERROR"; this.showError(`Luna 載入失敗：${error.message || error}`, true); });
 
       this.bus.on("gemini.note", ({ id, status }) => this.ackNote(id, status));
       this.bus.on("gemini.segment-sent", () => {
@@ -346,7 +349,10 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
       if (message.type === "ptt") { message.active ? this.startPtt() : this.stopPtt(); return; }
       if (message.type === "audio") {
         const bytes = message.bytes instanceof ArrayBuffer ? new Uint8Array(message.bytes) : message.bytes;
-        if (this.pttActive && bytes instanceof Uint8Array && bytes.byteLength <= 640 && bytes.byteLength % 2 === 0) this.gemini.sendAudio(bytes);
+        if (this.pttActive && bytes instanceof Uint8Array && bytes.byteLength <= 640 && bytes.byteLength % 2 === 0) {
+          this.bus.emit("audio.input-level", { level: pcmInputLevel(bytes) });
+          this.gemini.sendAudio(bytes);
+        }
         return;
       }
       if (message.type === "segment") {
@@ -620,7 +626,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
       this.ui.roomCode.textContent = roomCode;
       const operatorUrl = new URL("./operator.html", location.href);
       operatorUrl.searchParams.set("room", roomCode);
-      this.ui.roomUrl.textContent = operatorUrl.toString();
+      this.ui.roomUrl.textContent = this.ui.roomUrl.href = operatorUrl.toString();
       this.ui.qrLink.href = operatorUrl.toString();
       if (globalThis.QRCode?.toCanvas) {
         globalThis.QRCode.toCanvas(this.ui.qrCanvas, operatorUrl.toString(), { width: 176, margin: 1 }, (error) => { if (error) this.showError("QR code 產生失敗，請直接用房號配對。"); });

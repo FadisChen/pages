@@ -72,8 +72,7 @@ h1, h2, p { margin-top: 0; }
 .orbit-one { width: 67%; height: 30%; left: 17%; top: 38%; transform: rotate(-8deg); }
 .orbit-two { width: 87%; height: 36%; left: 7%; top: 34%; border-color: rgba(215, 160, 160, .13); transform: rotate(27deg); }
 .stage-footer { position: absolute; left: 26px; right: 26px; display: flex; align-items: center; justify-content: space-between; }
-.stage-visual { position: absolute; inset: 56px 0 94px; display: grid; place-items: center; touch-action: pan-y; user-select: none; -webkit-user-select: none; overscroll-behavior: contain; cursor: grab; }
-.stage-visual.is-dragging { cursor: grabbing; }
+.stage-visual { position: absolute; inset: 56px 0 94px; display: grid; place-items: center; touch-action: pan-y; user-select: none; -webkit-user-select: none; overscroll-behavior: contain; }
 #avatarCanvas { position: relative; z-index: 1; display: block; width: min(100%, 680px); height: 100%; object-fit: contain; touch-action: pan-y; cursor: inherit; }
 .visual-state-pill, .visual-metric { position: absolute; z-index: 3; top: 24px; border: 1px solid rgba(79, 105, 89, .15); background: rgba(255, 253, 248, .76); box-shadow: 0 8px 22px rgba(63, 76, 67, .05); backdrop-filter: blur(12px); pointer-events: none; }
 .visual-state-pill { left: 26px; display: inline-flex; align-items: center; gap: 9px; padding: 8px 12px; border-radius: 99px; color: var(--ink); font-size: 10px; }
@@ -105,7 +104,7 @@ h1, h2, p { margin-top: 0; }
 .stage-card[data-state="speaking"] .waveform i:nth-child(2n) { animation-delay: -.25s; }
 .stage-card[data-state="speaking"] .waveform i:nth-child(3n) { animation-delay: -.5s; }
 
-/* 環節切換卡片：放在 Avatar 舞台下方，工作人員用滑鼠／觸控點擊即可，Nami 不會自己換環節。 */
+/* 環節切換卡片：放在 Avatar 舞台下方，工作人員用滑鼠／觸控點擊即可，Luna 不會自己換環節。 */
 .rundown-card .panel-heading h2 { font-size: 18px; }
 .rundown-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 13px; }
 .segment-button { padding: 8px 14px; border: 1px solid var(--line-strong); border-radius: 99px; color: var(--muted); background: var(--panel-strong); font-size: 11px; font-weight: 650; transition: transform .15s ease, border-color .15s ease, color .15s ease, background .15s ease; }

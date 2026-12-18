@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f7f6f1">
-  <meta name="description" content="尾牙主持人 Nami — 投影端（只顯示 Avatar，控制交給手機遙控端 operator.html）。">
-  <title>尾牙主持人 Nami（投影端）</title>
+  <meta name="description" content="尾牙主持人 Luna — 投影端（只顯示 Avatar，控制交給手機遙控端 operator.html）。">
+  <title>尾牙主持人 Luna（投影端）</title>
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./stage.css">
 </head>
@@ -23,20 +23,20 @@
         <div class="stage-grid" aria-hidden="true"></div>
         <div class="stage-orbit orbit-one" aria-hidden="true"></div>
         <div class="stage-orbit orbit-two" aria-hidden="true"></div>
-        <div class="stage-visual" id="stageVisual" aria-label="左右拖曳旋轉角色">
+        <div class="stage-visual" id="stageVisual" aria-label="Luna 主持舞台">
           <div class="visual-state-pill" id="visualStatePill"><span class="state-glyph" aria-hidden="true"></span><span id="avatarStateLabel">待機中</span></div>
           <div class="visual-metric" aria-label="Gemini 回覆音量">
             <span class="metric-caption">VOICE ENERGY</span>
             <span class="metric-value" id="outputLevelValue">0%</span>
             <span class="metric-line"><i id="outputLevelBar"></i></span>
           </div>
-          <canvas id="avatarCanvas" width="800" height="800" aria-label="SpringSnow 動畫角色（重用 Avatar 資料夾內的 VRM 模型）"></canvas>
+          <canvas id="avatarCanvas" width="800" height="800" aria-label="Luna 動畫角色"></canvas>
           <div class="stage-signal" aria-hidden="true">
             <span class="signal-ring ring-a"></span><span class="signal-ring ring-b"></span><span class="signal-ring ring-c"></span>
             <span class="signal-center"></span>
           </div>
           <span class="visual-coordinate coord-top" id="currentSegmentLabel" style="display:none">尚未選擇環節</span>
-          <span class="visual-coordinate coord-bottom" id="modelStatus">VRM / LOADING</span>
+          <span class="visual-coordinate coord-bottom" id="modelStatus">Luna / LOADING</span>
         </div>
         <div class="stage-footer">
           <div><p class="stage-state-copy" id="stageStateCopy"></p></div>
@@ -49,7 +49,7 @@
         <div class="dialog-heading"><div><p class="eyebrow">STAGE CONTROL</p><h2 id="settingsTitle">投影端控制台</h2></div><button class="icon-button dialog-close" id="closeSettings" type="button" aria-label="關閉控制台" title="關閉控制台">×</button></div>
         <div class="settings-dialog-scroll">
           <section class="dialog-section identity-section">
-            <div class="identity-row"><h3>Nami</h3><span class="identity-status" id="connectionBadge">OFFLINE</span></div>
+            <div class="identity-row"><h3>Luna</h3><span class="identity-status" id="connectionBadge">OFFLINE</span></div>
             <div class="stage-actions">
               <button class="primary-button" id="startCall" type="button" aria-label="開始對話" aria-pressed="false" title="開始對話"><span class="button-icon" id="callButtonIcon" aria-hidden="true">◉</span><span id="callButtonLabel">開始對話</span></button>
             </div>
@@ -64,7 +64,7 @@
               <a id="qrLink" class="qr-link" target="_blank" rel="noopener" title="另開視窗開啟遙控端"><canvas id="qrCanvas" width="176" height="176" aria-label="配對用 QR code"></canvas></a>
               <div class="pair-info">
                 <div class="pair-room"><span class="eyebrow">房號</span><strong id="roomCode">…</strong></div>
-                <div class="pair-url"><span class="eyebrow">或輸入網址</span><code id="roomUrl">…</code></div>
+                <div class="pair-url"><span class="eyebrow">或輸入網址</span><code><a id="roomUrl" target="_blank" rel="noopener">…</a></code></div>
                 <span class="identity-status" id="peerBadge" data-status="offline">等待遙控端連線</span>
               </div>
             </div>
@@ -92,7 +92,7 @@
             </div>
             <div class="field-group"><label for="voice">Voice</label><select id="voice" name="voice"><option value="zephyr">Zephyr</option><option value="kore">Kore</option><option value="leda">Leda</option><option value="aoede" selected>Aoede</option><option value="callirrhoe">Callirrhoe</option><option value="autonoe">Autonoe</option><option value="despina">Despina</option><option value="erinome">Erinome</option><option value="laomedeia">Laomedeia</option><option value="achernar">Achernar</option><option value="gacrux">Gacrux</option><option value="vindemiatrix">Vindemiatrix</option><option value="sulafat">Sulafat</option></select></div>
             <div class="field-group"><label for="voiceLang">聲音語言 <small>只列女聲</small></label><div class="input-with-action"><select id="voiceLang" aria-label="聲音語言"><option value="">尚未載入</option></select><button type="button" id="loadVoices">載入清單</button></div><p class="field-hint">需先填 API key；載入完整女聲清單後先選語言，再從上方 Voice 挑選，下次連線生效。</p></div>
-            <div class="field-group"><label for="userSystemPrompt">主持人設定 <small>下次連線生效</small></label><textarea id="userSystemPrompt" name="userSystemPrompt" rows="6" spellcheck="false"></textarea><p class="field-hint">可調整 Nami 的主持風格與個性；環節流程、工具使用規則由程式固定，不會顯示在這裡。</p></div>
+            <div class="field-group"><label for="userSystemPrompt">主持人設定 <small>下次連線生效</small></label><textarea id="userSystemPrompt" name="userSystemPrompt" rows="6" spellcheck="false"></textarea><p class="field-hint">可調整 Luna 的主持風格與個性；環節流程、工具使用規則由程式固定，不會顯示在這裡。</p></div>
           </form>
         </div>
       </div>
@@ -107,15 +107,6 @@
   <!-- QR code 產生器：把配對房號畫成手機可掃的 QR code -->
   <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.1/build/qrcode.min.js"></script>
 
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://cdnjs.cloudflare.com/ajax/libs/three.js/0.180.0/three.module.min.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
-        "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.5.5/lib/three-vrm.module.min.js"
-      }
-    }
-  </script>
   <script type="module" src="./stage.js"></script>
 </body>
 </html>

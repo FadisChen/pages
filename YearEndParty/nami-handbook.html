@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Nami 尾牙主持人手冊</title>
+<title>Luna 尾牙主持人手冊</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@700;900&family=Noto+Sans+TC:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
 <style>
   [hidden]{display:none !important;}
@@ -328,6 +328,7 @@
   .tag.stage{background:var(--coral-soft);color:var(--coral);}
   .tag.teal{background:var(--teal-soft);color:var(--teal);}
 
+  .grid-2 > *{min-width:0;}
   .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:16px;}
   @media (max-width:640px){.grid-2{grid-template-columns:1fr;}}
   .swatch-row{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0;}
@@ -412,19 +413,19 @@
 <div class="shell">
   <div class="masthead">
     <span class="eyebrow">技術手冊 · YearEndParty</span>
-    <h1>Nami 尾牙主持人手冊</h1>
-    <p class="sub">一支 VRM 虛擬主持人，怎麼靠兩台裝置的 WebRTC 配對收音、靠 Gemini Live API 即時聽說、再靠 function calling 把「說話」變成表情與動作。這份文件拆解三條主線的實際協定與程式邏輯，附上可對照原始碼的關鍵片段。</p>
+    <h1>Luna 尾牙主持人手冊</h1>
+    <p class="sub">一支 Luna 虛擬主持人，怎麼靠兩台裝置的 WebRTC 配對收音、靠 Gemini Live API 即時聽說、再靠 function calling 把「說話」變成表情與動作。這份文件拆解三條主線的實際協定與程式邏輯，附上可對照原始碼的關鍵片段。</p>
     <div class="stack-chips">
       <span class="chip">PeerJS 1.5.4 · WebRTC DataChannel</span>
       <span class="chip">Gemini 4 Live · Gemini 3.8 Flash TTS</span>
-      <span class="chip">Three.js · @pixiv/three-vrm</span>
+      <span class="chip">WebGL · Canvas 2D</span>
       <span class="chip">Vanilla JS · EventBus</span>
     </div>
     <div class="entry-table">
       <div class="entry-card">
         <span class="file">stage.html</span>
         <span class="who">投影端筆電</span>
-        <p class="what">顯示 VRM、連線 Gemini、播語音，畫面乾淨無控制項。</p>
+        <p class="what">顯示 Luna、連線 Gemini、播語音，畫面乾淨無控制項。</p>
       </div>
       <div class="entry-card">
         <span class="file">operator.html</span>
@@ -452,7 +453,7 @@
 
     <section id="s1">
       <div class="sec-head"><span class="sec-num">01</span><h2>整體架構與救場語音</h2></div>
-      <p class="lede">即時對話有三個角色：手機（收音／下指令）、投影端筆電（VRM + Gemini + 音響）、Gemini Live（大腦與聲音）。手機與筆電之間是 WebRTC 直連；筆電與 Gemini 之間是一條 WebSocket。PeerJS 的雲端伺服器只負責幫兩台裝置「牽線」，牽好之後就退場。</p>
+      <p class="lede">即時對話有三個角色：手機（收音／下指令）、投影端筆電（Luna + Gemini + 音響）、Gemini Live（大腦與聲音）。手機與筆電之間是 WebRTC 直連；筆電與 Gemini 之間是一條 WebSocket。PeerJS 的雲端伺服器只負責幫兩台裝置「牽線」，牽好之後就退場。</p>
 
       <figure class="diagram">
         <pre class="mermaid">
@@ -462,7 +463,7 @@ graph LR
   end
   subgraph LAPTOP["投影端筆電 · stage.js"]
     PL["PeerLink"] --> GLC["GeminiLiveClient"]
-    GLC --> VRM["VRMAvatarController"]
+    GLC --> Luna["LunaAvatarController"]
     GLC --> AP["GeminiAudioPlayer<br/>接會場音響"]
     GLC --> LS["LipSyncEngine"]
   end
@@ -490,7 +491,8 @@ graph LR
             <tr><td><code>avatar-gestures.js</code></td><td><code>play_avatar_gesture</code> 工具定義、程序化動作曲線、播放佇列 <code>AvatarGesturePlayer</code>（10 種動作）。</td></tr>
             <tr><td><code>audio-player.js</code></td><td>PCM 播放排程、抖動緩衝、供 LipSync 用的 <code>AnalyserNode</code>。</td></tr>
             <tr><td><code>microphone.js</code> / <code>pcm-capture.worklet.js</code></td><td>單機與手機共用的收音生命週期；音訊執行緒上切 20ms 封包、處理按住/放開起訖。</td></tr>
-            <tr><td><code>avatar-scene.js</code></td><td>單機與投影端共用：VRM 渲染、表情/動作套用、LipSync、狀態機。</td></tr>
+            <tr><td><code>avatar-scene.js</code></td><td>事件、LipSync 及狀態機。</td></tr>
+            <tr><td><code>luna-avatar-controller.js</code> / <code>luna-motion.js</code></td><td>Luna 渲染、表情及頭部動作。</td></tr>
             <tr><td><code>stage.js</code></td><td>投影端整合層：配對、Gemini 事件接線、浮動視窗。</td></tr>
           </tbody>
         </table>
@@ -651,7 +653,7 @@ sequenceDiagram
 
     <section id="s4">
       <div class="sec-head"><span class="sec-num">04</span><h2>Function Calling：把說話變成表情與動作</h2></div>
-      <p class="lede">Gemini 3.8 Live 支援<b>非同步（NON_BLOCKING）</b> function calling。這裡定義了兩個工具，讓模型在生成語音的同時，「順手」決定 Nami 該做什麼表情、動什麼動作；同一包工具呼叫的結果合併回傳，不送出 <code class="inline">scheduling</code> 欄位；非阻塞行為由工具宣告設定。</p>
+      <p class="lede">Gemini 3.8 Live 支援<b>非同步（NON_BLOCKING）</b> function calling。這裡定義了兩個工具，讓模型在生成語音的同時，「順手」決定 Luna 該做什麼表情、動什麼動作；同一包工具呼叫的結果合併回傳，不送出 <code class="inline">scheduling</code> 欄位；非阻塞行為由工具宣告設定。</p>
 
       <h3><span class="n">4.1</span>兩個工具的定義</h3>
       <div class="grid-2">
@@ -665,8 +667,12 @@ sequenceDiagram
     properties: {
       emotion: {
         type: "STRING",
-        enum: ["neutral","happy","sad",
-               "angry","surprised"]
+        enum: ["neutral","happy","curious",
+               "thoughtful","surprised",
+               "concerned",
+               "sad","embarrassed",
+               "amused",
+               "confused","reassuring"]
       }
     },
     required: ["emotion"]
@@ -683,10 +689,8 @@ sequenceDiagram
     properties: {
       gesture: {
         type: "STRING",
-        enum: ["nod","shake_head","wave",
-          "present","tilt_head","bow",
-          "shrug","hand_on_chest",
-          "salute"]
+        enum: ["nod","shake_head",
+               "tilt_head","bow"]
       }
     },
     required: ["gesture"]
@@ -703,13 +707,13 @@ sequenceDiagram
     participant G as Gemini Live
     participant WS as GeminiLiveClient
     participant Bus as EventBus
-    participant VRM as VRMAvatarController
+    participant Luna as LunaAvatarController
     G->>WS: toolCall.functionCalls[]
     loop 每個 call
         WS->>WS: normalizeAvatarEmotion / normalizeAvatarGesture
         alt 參數合法 且 本回合尚未用過
             WS->>Bus: avatar.emotion 或 avatar.gesture
-            Bus->>VRM: 套用表情 / 排入動作佇列
+            Bus->>Luna: 套用表情 / 排入動作佇列
             WS->>G: toolResponse {result:"applied"|"queued"}
         else 參數不合法 或 本回合已用過一次
             WS->>G: toolResponse {error:"..."}
@@ -725,53 +729,24 @@ sequenceDiagram
       <p>使用者在 Gemini 說話中途按下 PTT 打斷時，伺服器會送 <code class="inline">content.interrupted</code>，同時可能送 <code class="inline">toolCallCancellation</code>。<code class="inline">live-session.js</code> 對這兩種訊號各自處理：</p>
       <ul>
         <li><code class="inline">interrupted</code> → 清空 <code class="inline">suppressAudio</code>／<code class="inline">playbackPending</code>，並把「本回合已用過一個動作」的旗標 <code class="inline">gestureUsed</code> 重置，同時發出 <code class="inline">gemini.interrupted</code> 讓 stage.js 停止播放、重置表情。</li>
-        <li><code class="inline">toolCallCancellation.ids</code> → 轉發成 <code class="inline">avatar.gesture-cancel</code>，讓 <code class="inline">AvatarGesturePlayer</code> 依 id 把還沒播出來的排隊動作／正在播的動作直接取消，不會讓一個已經被打斷的回覆還在比手勢。</li>
+        <li><code class="inline">toolCallCancellation.ids</code> → 轉發成 <code class="inline">avatar.gesture-cancel</code>，讓 <code class="inline">AvatarGesturePlayer</code> 依 id 把還沒播出來的排隊動作／正在播的動作直接取消，不會讓一個已經被打斷的回覆仍在做動作。</li>
       </ul>
     </section>
 
     <section id="s5">
-      <div class="sec-head"><span class="sec-num">05</span><h2>Avatar：VRM 怎麼「做出」表情與動作</h2></div>
-      <p class="lede">工具呼叫只丟出一個字串（<code class="inline">"happy"</code>、<code class="inline">"wave"</code>）；真正把它變成臉部與肢體動畫的，是 <code class="inline">avatar-scene.js</code> 裡的 <code class="inline">VRMAvatarController</code>，疊了四層動畫：呼吸/待機的程序化擺動、狀態機驅動的姿態、表情 blend shape 交叉淡化、以及一次性的動作曲線。</p>
-
-      <h3><span class="n">5.1</span>表情：blend shape 別名解析 + 交叉淡化</h3>
-      <p>不同 VRM 模型的表情 blend shape 命名不保證一致（<code class="inline">happy</code> 可能叫 <code class="inline">Happy</code>、<code class="inline">joy</code>…），載入模型後 <code class="inline">resolveExpressions()</code> 會用一張別名表把 5 種情緒與 5 個嘴型母音都解析成「這個模型實際的表情名稱」：</p>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>邏輯名稱</th><th>用途</th><th>常見別名</th></tr></thead>
-          <tbody>
-            <tr><td><code>neutral / happy / sad / angry / surprised</code></td><td>五種情緒（<code>set_avatar_emotion</code>）</td><td>模型原生 VRM 表情名，或首字大寫變體</td></tr>
-            <tr><td><code>aa / ih / ou / ee / oh</code></td><td>五個嘴型母音（LipSync）</td><td><code>mouthA</code>、<code>vowelA</code> 等</td></tr>
-            <tr><td><code>blink</code> / <code>blinkLeft</code> / <code>blinkRight</code></td><td>眨眼</td><td><code>eyeBlinkLeft</code> 等</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <p>套用表情時不是直接切換，而是每次 <code class="inline">setEmotion()</code> 記住「從哪個情緒來」，用 <code class="inline">emotionMix</code>（0→1，約 0.3 秒）在新舊兩個表情之間線性交叉淡化，臉不會在一個 frame 內突然切換。<code class="inline">happy</code> 額外乘上 <code class="inline">mouthIntensity</code>，跟嘴型共用同一組控制點，避免笑意和說話張嘴互相打架。</p>
-
-      <h3><span class="n">5.2</span>動作：程序化曲線疊加在骨骼上，不是動畫檔</h3>
-      <p>10 種動作完全沒有用任何 <code class="inline">.vrma</code>／骨架動畫檔，而是每種動作各寫一段以時間 <code class="inline">t</code> 為輸入的<b>手刻曲線函式</b>，直接輸出人形骨骼（hips/spine/upperArm/hand…）該疊加的 Euler 角度。例如揮手：</p>
-      <div class="code-cap">avatar-gestures.js — sampleGesture("wave", t)</div>
-      <pre class="code-block"><code>const weight = smooth(t / .35) * smooth((duration - t) / .45); // 淡入淡出
-const beat = Math.sin(t * Math.PI * 3);                        // 手臂擺動節奏
-case "wave": return {
-  rightUpperArm: [0, 0, -.08 * weight],
-  rightLowerArm: [0, 2.7 * weight, (.2 + .1 * beat) * weight],
-  rightHand:     [-1.51 * weight, -.28 * weight, .36 * weight],
-};</code></pre>
-      <p><code class="inline">weight</code> 用 smoothstep 在動作開頭與結尾各做一段淡入淡出，<code class="inline">beat</code> 用 sin 波製造揮手的來回擺動——每個動作都是這種「淡入淡出 × 節奏波」的組合，沒有任何一張姿勢是手動關鍵幀擺出來的。<code class="inline">update()</code> 每個 frame 把這組角度轉成 quaternion，<b>乘（multiply）</b>在既有的待機姿勢骨骼旋轉上，而不是取代它——所以動作播放時，呼吸、視線飄移這些底層待機動畫仍然同時在跑。</p>
-
+      <div class="sec-head"><span class="sec-num">05</span><h2>Avatar：Luna 怎麼「做出」表情與動作</h2></div>
+      <p class="lede">LunaAvatarController 載入 33 張 WebP，先合成當前表情、視線和嘴型，再透過 WebGL 網格呈現呼吸與頭部動作。沒有 WebGL 時，Canvas 2D 仍可顯示表情和嘴型。</p>
+      <h3><span class="n">5.1</span>表情切換</h3>
+      <p>每種表情載入閉嘴和眨眼圖，另有兩張視線圖及三組三段嘴型。LunaLayers 在表情之間交叉淡化。聆聽時偵測到人聲會顯示好奇的表情，思考時預設顯示沉思。</p>
+      <h3><span class="n">5.2</span>頭部動作</h3>
+      <p>點頭、搖頭、歪頭和鞠躬各有獨立的位移與傾斜曲線。動作疊加在自然呼吸上，取消時於 0.25 秒內淡出。</p>
       <div class="note"><b>播放時機由「正在出聲」決定，不是收到工具呼叫就立刻播</b>：<code class="inline">AvatarGesturePlayer.queue()</code> 先把動作放進 <code class="inline">pending</code>，<code class="inline">update(dt, playing)</code> 每個 frame 檢查 <code class="inline">playing</code>（音訊播放器是否正在出聲），只有真正開始播語音那一刻才把 <code class="inline">pending</code> 轉成 <code class="inline">active</code> 開始計時——避免文字還沒轉成語音、動作卻先做完的錯位。等待超過 8 秒或本回合結束仍未播放，動作會直接被丟棄。</div>
 
-      <h3><span class="n">5.3</span>LipSync：即時音量頻譜 → 五個嘴型母音</h3>
-      <p>嘴型完全不靠 Gemini 傳的任何 viseme 資料，是<b>純前端音訊分析</b>：<code class="inline">LipSyncEngine</code> 掛在播放器的 <code class="inline">AnalyserNode</code> 上，每個 frame 讀時域與頻域資料，算出低/中/高三個頻段的能量平均，用一組簡單規則分類母音：</p>
-      <div class="code-cap">avatar-scene.js — classifyViseme(low, mid, high)</div>
-      <pre class="code-block"><code>if (low  > mid * 1.2  && low  > high * 1.15) return "ou";
-if (high > mid * 1.1) return high > low * 1.3 ? "ee" : "ih";
-if (mid  > low  * 1.16) return "aa";
-return "oh";</code></pre>
-      <p>整體音量（RMS）低於 <code class="inline">.018</code> 視為沒在說話、嘴型歸零；權重上升用 <code class="inline">.38</code>、下降用 <code class="inline">.18</code> 的不同插值係數，張嘴比閉嘴更快，聽起來才不會拖泥帶水。這個分類是頻譜能量的粗略近似，不是語音辨識，圖求的是「像在說話」而不是精準對嘴型。</p>
+      <h3><span class="n">5.3</span>音量與嘴型</h3>
+      <p>LipSyncEngine 量測播放音訊的 RMS。Luna 依音量選擇閉嘴或三段開口幅度。逗樂使用一組微笑的微張、中張與大張嘴型，驚訝另有專屬的一組，播放結束時閉嘴。</p>
 
       <h3><span class="n">5.4</span>五態狀態機：idle / listening / thinking / speaking / interrupted</h3>
-      <p>待機呼吸的幅度、頭部視線飄移的節奏，都會依目前狀態的權重（<code class="inline">stateWeights</code>，每態各自用指數平滑趨近 0 或 1）微調——例如 <code class="inline">listening</code> 時多一點點頭節奏，<code class="inline">thinking</code> 時頭略微側傾，<code class="inline">speaking</code> 時頭部隨音量做說話節拍。狀態轉換本身是一張顯式的合法轉移表，不是任意跳轉：</p>
+      <p>狀態機管理主持流程。LunaMotion 根據聆聽、思考、說話與音量調整頭部動作。</p>
       <figure class="diagram">
         <pre class="mermaid">
 stateDiagram-v2
@@ -796,7 +771,7 @@ stateDiagram-v2
 
     <section id="s6">
       <div class="sec-head"><span class="sec-num">06</span><h2>事件總覽：EventBus 是唯一的接線方式</h2></div>
-      <p class="lede">三個入口頁面內部都用一個最小的 <code class="inline">EventBus</code>（<code class="inline">on</code>/<code class="inline">emit</code>）串接模組，<code class="inline">GeminiLiveClient</code>、<code class="inline">VRMAvatarController</code>、<code class="inline">PeerLink</code> 互相不直接持有對方的參照，只透過事件名稱溝通，方便個別替換或寫測試。</p>
+      <p class="lede">三個入口頁面內部都用一個最小的 <code class="inline">EventBus</code>（<code class="inline">on</code>/<code class="inline">emit</code>）串接模組，<code class="inline">GeminiLiveClient</code>、<code class="inline">LunaAvatarController</code>、<code class="inline">PeerLink</code> 互相不直接持有對方的參照，只透過事件名稱溝通，方便個別替換或寫測試。</p>
       <div class="table-wrap">
         <table>
           <thead><tr><th>事件</th><th>發送方</th><th>用途</th></tr></thead>
@@ -807,7 +782,7 @@ stateDiagram-v2
             <tr><td><code>gemini.user-transcript</code> / <code>gemini.model-transcript</code></td><td>GeminiLiveClient</td><td>雙向逐字稿（診斷／轉發給手機）</td></tr>
             <tr><td><code>gemini.turn-complete</code> / <code>gemini.interrupted</code></td><td>GeminiLiveClient</td><td>回合結束／被打斷</td></tr>
             <tr><td><code>gemini.avatar-emotion</code></td><td>GeminiLiveClient</td><td>工具呼叫解析後的表情結果</td></tr>
-            <tr><td><code>avatar.emotion</code> / <code>avatar.gesture</code></td><td>stage.js 轉發 / GeminiLiveClient</td><td>VRMAvatarController 實際套用的入口</td></tr>
+            <tr><td><code>avatar.emotion</code> / <code>avatar.gesture</code></td><td>stage.js 轉發 / GeminiLiveClient</td><td>LunaAvatarController 實際套用的入口</td></tr>
             <tr><td><code>avatar.gesture-cancel</code> / <code>avatar.gesture-turn-complete</code></td><td>GeminiLiveClient</td><td>取消排隊動作／清 gestureUsed 旗標</td></tr>
             <tr><td><code>avatar.viseme</code></td><td>LipSyncEngine</td><td>即時嘴型母音與權重</td></tr>
             <tr><td><code>peerlink.connected</code> / <code>peerlink.data</code> / <code>peerlink.disconnected</code></td><td>PeerLink</td><td>WebRTC 配對狀態與收到的訊息</td></tr>
@@ -819,7 +794,7 @@ stateDiagram-v2
     <section id="s7">
       <div class="sec-head"><span class="sec-num">07</span><h2>目前的限制</h2></div>
       <ul>
-        <li>抽獎、音效、AI 自動建議換環節等擴充工具還沒做；環節切換一律由工作人員手動觸發，Nami 不會自己宣布進入下一環節。</li>
+        <li>抽獎、音效、AI 自動建議換環節等擴充工具還沒做；環節切換一律由工作人員手動觸發，Luna 不會自己宣布進入下一環節。</li>
         <li>API key 預設存在 sessionStorage，勾選記住才寫入 localStorage。共用電腦使用後請清除金鑰並結束通話。</li>
         <li><code class="inline">ICE_SERVERS</code> 只有 STUN 沒有 TURN，尚未在真實兩台裝置＋真實會場網路下測試過配對，上場前務必實測（見第 02.4 節）。</li>
         <li>Context window compression 與 session resumption 能延長單條連線的壽命，但不保證整場活動不斷線；長時間運行的韌性仍待實機驗證。</li>
@@ -868,7 +843,7 @@ sequenceDiagram
     <p>要保留實體音檔，請在投影端點選各段「下載 … WAV」。瀏覽器快取不會自動寫入專案。命令列可用 <code>node generate-backups.mjs aoede</code> 產生至 <code>nami-tts-v1/aoede/</code>。</p>
     <section id="s12">
       <div class="sec-head"><span class="sec-num">12</span><h2>正式活動操作流程</h2></div>
-      <p>先暫停投影，確認 VRM、活動流程、語音快取與音響。開始對話後再配對手機，試說一句確認麥克風、延遲與語音。關閉控制台再投影。散場時結束對話，解除配對，清除金鑰並關閉兩端頁面。</p>
+      <p>先暫停投影，確認 Luna、活動流程、語音快取與音響。開始對話後再配對手機，試說一句確認麥克風、延遲與語音。關閉控制台再投影。散場時結束對話，解除配對，清除金鑰並關閉兩端頁面。</p>
     </section>
 
     <section id="s13">
@@ -878,7 +853,7 @@ sequenceDiagram
     <p><a href="./OPERATION_GUIDE.md">操作手冊</a> · <a href="./TEST_PLAN.md">驗收清單</a> · <a href="#s2">訊息規格</a></p>
   </main>
 
-  <footer>Nami 尾牙主持人手冊 · 對照原始碼：<code class="inline">YearEndParty/</code>（stage.js · live-session.js · avatar-emotions.js · avatar-gestures.js · webrtc-link.js）</footer>
+  <footer>Luna 尾牙主持人手冊 · 對照原始碼：<code class="inline">YearEndParty/</code>（stage.js · live-session.js · avatar-emotions.js · avatar-gestures.js · webrtc-link.js）</footer>
 </div>
 
 <div class="zoom-overlay" id="zoomOverlay" hidden role="dialog" aria-modal="true" aria-label="圖表放大檢視">

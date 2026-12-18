@@ -54,17 +54,20 @@ const server = createServer(async (req, res) => {
       </script>`;
       body = Buffer.from(body.toString().replace(/<script src="https:[^"]*"><\/script>/g, "").replace("<body>", "<body>" + mock));
     }
-    if (pathname.endsWith("avatar-scene.js")) body = Buffer.from(body.toString()
-      .replace(/^import .* from "three.*$/gm, "").replace(/^import .* from "@pixiv.*$/gm, "")
-      .replace(/class VRMAvatarController[\s\S]*?function formatClock/, "class VRMAvatarController { outputLevel = 0; update() {} dispose() {} }\nfunction formatClock"));
-    res.setHeader("Content-Type", ({ ".js": "text/javascript", ".mjs": "text/javascript", ".html": "text/html", ".css": "text/css", ".svg": "image/svg+xml" })[extname(target)] || "application/octet-stream");
+    if (pathname.endsWith("/app.js") || pathname.endsWith("/stage.js")) {
+      body = Buffer.from(body.toString().replaceAll("new App()", "(window.testApp = new App())"));
+    }
+    if (pathname.endsWith("/index.html")) {
+      body = Buffer.from(body.toString().replace("<head>", '<head><script>const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function(type, ...args) { return type === "webgl" ? null : get.call(this, type, ...args); };</script>'));
+    }
+    res.setHeader("Content-Type", ({ ".js": "text/javascript", ".mjs": "text/javascript", ".html": "text/html", ".css": "text/css", ".webp": "image/webp", ".svg": "image/svg+xml" })[extname(target)] || "application/octet-stream");
     res.end(body);
   } catch { res.writeHead(404).end(); }
 });
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 const port = server.address().port;
 const executable = process.env.YEP_BROWSER || "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
-const browser = spawn(executable, ["--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0",
+const browser = spawn(executable, ["--headless=new", "--no-sandbox", "--enable-unsafe-swiftshader", "--use-angle=swiftshader", "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0",
   `--user-data-dir=${profile}`, "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required", "about:blank"], { windowsHide: true, stdio: "ignore" });
 let socket;
 try {
@@ -149,15 +152,28 @@ try {
   await waitFor("!controlPanel.hidden && sent.some(m => m.type === 'note-query')");
   await evaluate("connection.emit('close'); cancelRetry.click()");
   assert.equal(await evaluate("cancelRetry.hidden && controlPanel.hidden"), true);
-  async function waitFor(expression) {
-    for (let i = 0; i < 60; i++) {
+  async function waitFor(expression, attempts = 60) {
+    for (let i = 0; i < attempts; i++) {
       if (await evaluate(expression)) return;
       await new Promise(resolve => setTimeout(resolve, 100));
     }
-    assert.fail(expression + " " + JSON.stringify(errors));
+    assert.fail(expression + " " + JSON.stringify(errors) + " " + await evaluate("document.querySelector('#modelStatus')?.textContent"));
   }
   const stage = "http://127.0.0.1:" + port + "/YearEndParty/stage.html";
-  await call("Page.navigate", { url: stage });
+  for (const [url, renderer] of [[stage.replace("stage.html", "index.html"), "2d"], [stage, "webgl"]]) {
+    await call("Page.navigate", { url });
+    await waitFor("location.href === " + JSON.stringify(url) + " && document.querySelector('#modelStatus')?.textContent === 'Luna / READY'", 200);
+    assert.equal(await evaluate("import('./tests/browser-gesture-semantics.js').then(m => m.checkAvatar(window.testApp))"), renderer);
+    console.log("PASS: Luna", renderer);
+  }
+  if (await evaluate("'documentPictureInPicture' in window")) {
+    await evaluate("testApp.enterPip()");
+    await waitFor("testApp.pipWindow?.document.querySelector('#avatarCanvas') === testApp.avatar.canvas");
+    assert.equal(await evaluate("import('./tests/browser-gesture-semantics.js').then(m => m.checkAvatar(testApp))"), "webgl");
+    await evaluate("testApp.togglePip()");
+    await waitFor("document.querySelector('#avatarCanvas') === testApp.avatar.canvas && !testApp.pipWindow");
+    console.log("PASS: Luna PiP and stage restore");
+  }
   await waitFor("document.querySelector('#ttsStatus')?.textContent.includes('5/5')");
   assert.equal(await evaluate("requests"), 0);
   assert.equal(await evaluate("fetch(backupDownloads.firstChild.href).then(r=>r.blob()).then(b=>b.size > 48000)"), true);

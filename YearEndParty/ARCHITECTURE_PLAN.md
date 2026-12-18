@@ -12,7 +12,7 @@ flowchart LR
     T -->|WAV| C[Cache Storage]
     C -->|預先解碼| A[Web Audio]
     G -->|PCM| A
-    A --> V[VRM 嘴型及音響]
+    A --> V[Luna 嘴型及音響]
 ```
 
 ```mermaid
@@ -55,7 +55,7 @@ sequenceDiagram
 
 本次已實作下方 P0 的程式修復。P1–P3 是後續 plan，尚未實作。
 
-- 假設目前仍以靜態網站、單一操作端、同一個 VRM 角色為主。
+- 假設目前仍以靜態網站、單一操作端、同一個 Luna 角色為主。
 - 本次採用穩定版 `gemini-3.8-live`，並使用其預設思考與非同步工具呼叫。
 - 這次能確認的是程式層的截音、丟音與過期訊息問題。沒有使用現場錄音或真實 Gemini session 做辨識正確率與聲線聽測，因此不能宣稱所有語意誤判、重複說話或聲線漂移已解決。
 
@@ -103,7 +103,7 @@ flowchart LR
 | `host-config.js` | 共用模型與系統提示詞，避免單機、投影端人設定義漂移 |
 | `webrtc-link.js` | 共用房號、ICE 設定與訊息契約 |
 | `show-config.js` / `config/show-config.json` | 活動主持提示文字、Rundown 載入、驗證與環節查找 |
-| 三個頁面入口 | 按鈕、畫面與事件接線；VRM／LipSync 原有實作仍留在兩個主持頁面 |
+| 三個頁面入口 | 按鈕、畫面與事件接線；兩個主持頁面共用 LunaAvatarController 與 LipSyncEngine |
 
 這些模組把原先分散在兩個頁面的複雜行為收進小型 Interface；本機與遠端輸入是兩個實際存在的 Adapter，測試也能從同一個 Seam 驗證資料是否完整送達。
 
@@ -157,7 +157,7 @@ flowchart LR
     Show --> Live["即興互動 - Gemini Live"]
     Clips --> Queue["唯一播放佇列"]
     Live --> Queue
-    Queue --> Stage["舞台音響與 VRM"]
+    Queue --> Stage["舞台音響與 Luna"]
 ```
 
 工作項目：開場／頒獎／收尾提供審定稿與預聽；姓名、獎項、得獎結果從工作人員已確認資料填入。固定口播期間先暫停 Live 輸出，完成後才開放即興互動。提供立即停止與預製備援台詞。

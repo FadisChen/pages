@@ -16,7 +16,7 @@ const HISTORY_MAX_ENTRIES = 30;
 const HISTORY_ENTRY_CHARS = 500;
 const HISTORY_TOTAL_CHARS = 3000;
 const TOOL_REPLY_FALLBACK_MS = 2000; // toolCall 晚於 turnComplete 時的保底回傳
-// 除錯 log：DevTools console 以「[nami」過濾。s＝第幾條 WebSocket、t＝該 socket 第幾輪。不記錄音訊內容與 API key。
+// 除錯 log：DevTools console 以「[luna」過濾。s＝第幾條 WebSocket、t＝該 socket 第幾輪。不記錄音訊內容與 API key。
 function describeOutgoing(message) {
   if (message.setup) return `setup voice=${message.setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName}`;
   if (message.clientContent) return `clientContent turnComplete=${message.clientContent.turnComplete}`;
@@ -282,7 +282,7 @@ class GeminiLiveClient {
   sendAudioNow(bytes) { this.send({ realtimeInput: { audio: { mimeType: "audio/pcm;rate=16000", data: bytesToBase64(bytes) } } }); }
   log(text) {
     if (typeof window === "undefined") return; // Node 測試不輸出
-    console.log(`[nami ${new Date().toISOString().slice(11, 23)} s${this.socketSeq} t${this.turnSeq}] ${text}`);
+    console.log(`[luna ${new Date().toISOString().slice(11, 23)} s${this.socketSeq} t${this.turnSeq}] ${text}`);
   }
   send(message) {
     if (this.socket?.readyState !== WebSocket.OPEN) return;
@@ -311,7 +311,7 @@ class GeminiLiveClient {
       this.failures = 0;
       if (!this.resumptionHandle) this.sendInitialContext(socket);
       this.bus.emit("gemini.connected", { model: GEMINI_LIVE_MODEL });
-      // 環節切換重連：初始情境已當成歷史送出（不會觸發回覆），這裡再送環節提示讓 Nami 開口。
+      // 環節切換重連：初始情境已當成歷史送出（不會觸發回覆），這裡再送環節提示讓 Luna 開口。
       if (this.pendingSegmentContext && this.sendText(this.pendingSegmentContext)) {
         this.remember("segment", this.pendingSegmentLabel);
         this.pendingSegmentContext = "";

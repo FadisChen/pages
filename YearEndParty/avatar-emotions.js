@@ -1,15 +1,13 @@
 const AVATAR_EMOTIONS = Object.freeze([
-  "neutral",
-  "happy",
-  "sad",
-  "angry",
-  "surprised",
+  "neutral", "happy", "curious", "thoughtful", "surprised", "concerned",
+  "sad", "embarrassed", "amused", "confused", "reassuring",
 ]);
+const AVATAR_EMOTION_HOLD_SECONDS = 3;
 
 const AVATAR_EMOTION_TOOL = Object.freeze({
   name: "set_avatar_emotion",
   behavior: "NON_BLOCKING",
-  description: "只有在回覆需要明顯表情或情緒轉折時，為 Nami 選擇一個表情。每個回覆最多呼叫一次；不需要時不要呼叫；不要用它控制身體動作、嘴型、呼吸或連續動畫。",
+  description: "只有在回覆需要明顯表情或情緒轉折時，為 Luna 選擇一個表情。每個回覆最多呼叫一次；不需要時不要呼叫；不要用它控制身體動作、嘴型、呼吸或連續動畫。",
   parameters: Object.freeze({
     type: "OBJECT",
     properties: Object.freeze({
@@ -45,4 +43,4 @@ function createAvatarToolResponse(call, result) {
   return { toolResponse: { functionResponses: [functionResponse] } };
 }
 
-export { AVATAR_EMOTION_TOOL, AVATAR_EMOTIONS, createAvatarToolResponse, normalizeAvatarEmotion };
+export { AVATAR_EMOTION_HOLD_SECONDS, AVATAR_EMOTION_TOOL, AVATAR_EMOTIONS, createAvatarToolResponse, normalizeAvatarEmotion };

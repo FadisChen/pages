@@ -5,7 +5,7 @@ import { mergePartial, normalizeTranscript } from "./transcript.js";
 import { normalizeShowConfig } from "./show-config.js";
 
 // operator.js — 手機遙控端：負責 push-to-talk 收音與 Rundown 控制。
-// 不渲染 VRM、不連 Gemini、不播放聲音——所有這些都在投影端（stage.html）處理。
+// 不渲染 Luna、不連 Gemini、不播放聲音——所有這些都在投影端（stage.html）處理。
 // PCM 與 PTT 起訖共用一條 reliable/ordered data channel，避免控制指令超越句尾音訊。
 
 (function () {
@@ -254,7 +254,7 @@ import { normalizeShowConfig } from "./show-config.js";
       this.updateControls();
       this.ui.pttButton.classList.add("is-active");
       this.ui.pttButton.setAttribute("aria-pressed", "true");
-      this.ui.pttLabel.textContent = "放開＝輪到 Nami";
+      this.ui.pttLabel.textContent = "放開＝輪到 Luna";
       this.partial = { user: "", model: "" };
       this.mic.begin().catch((error) => { this.stopPtt(); this.showError(error.message); });
     }

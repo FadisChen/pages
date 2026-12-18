@@ -1,3 +1,10 @@
+export function pcmInputLevel(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let sum = 0;
+  for (let i = 0; i < view.byteLength; i += 2) sum += (view.getInt16(i, true) / 32768) ** 2;
+  return view.byteLength ? Math.min(1, Math.sqrt(sum / (view.byteLength / 2)) * 3.5) : 0;
+}
+
 const MICROPHONE_CONSTRAINTS = Object.freeze({
   echoCancellation: { ideal: true }, noiseSuppression: { ideal: true },
   autoGainControl: { ideal: true }, channelCount: { ideal: 1 },
@@ -43,10 +50,7 @@ class MicrophoneInput {
       this.processor.port.onmessage = ({ data }) => {
         if (!this.running || generation !== this.generation) return;
         if (data.type === "audio") {
-          const view = new DataView(data.bytes.buffer, data.bytes.byteOffset, data.bytes.byteLength);
-          let sum = 0;
-          for (let i = 0; i < view.byteLength; i += 2) sum += (view.getInt16(i, true) / 32768) ** 2;
-          this.bus.emit("audio.input-level", { level: Math.min(1, Math.sqrt(sum / (view.byteLength / 2)) * 3.5) });
+          this.bus.emit("audio.input-level", { level: pcmInputLevel(data.bytes) });
         }
         if (data.type === "ptt" && !data.active) this.bus.emit("audio.input-level", { level: 0 });
         onMessage(data);

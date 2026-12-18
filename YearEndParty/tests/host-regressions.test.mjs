@@ -1,3 +1,4 @@
+import { LunaAvatarController, LUNA_SPRITE_KEYS } from "../luna-avatar-controller.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -13,11 +14,11 @@ for (const name of ["live-session.js", "audio-player.js", "microphone.js", "host
 }
 
 const stripImports = source => source.replace(/^import[\s\S]*?;\r?\n/gm, "");
-// Exercise the page's real event wiring without loading Three.js or creating a VRM.
+// Exercise the page's real event wiring without rendering a canvas.
 function loadPage(name, extra = {}) {
   const scene = stripImports(readFileSync(new URL("avatar-scene.js", root), "utf8")).replace(/^export .*$/m, "");
   let source = stripImports(readFileSync(new URL(name, root), "utf8"));
-  source = source.replace(/  if \(document.readyState[\s\S]*$/, "globalThis.page = { PeerLink: typeof PeerLink === 'undefined' ? null : PeerLink, App, EventBus, GeminiLiveClient, GeminiAudioPlayer, VRMAvatarController };\n})();");
+  source = source.replace(/  if \(document.readyState[\s\S]*$/, "globalThis.page = { PeerLink: typeof PeerLink === 'undefined' ? null : PeerLink, App, EventBus, GeminiLiveClient, GeminiAudioPlayer };\n})();");
   const context = vm.createContext({ ...emotions, ...gestures, ...transcript, ...shared,
     document: { addEventListener() {} }, window: { addEventListener() {} }, WebSocket: { OPEN: 1 },
     setTimeout, clearTimeout, performance, Uint8Array, ArrayBuffer, DataView, atob, btoa, ...extra,
@@ -56,7 +57,11 @@ const gestureCall = gesture => ({ functionCalls: [{ id: `gesture-${gesture}`, na
 
 test("host instructions describe every supported gesture", () => {
   const instruction = shared.buildSystemInstruction();
-  for (const gesture of ["bow", "shrug", "hand_on_chest", "salute"]) {
+  assert.match(instruction, /Luna/);
+  for (const text of [instruction, gestures.AVATAR_GESTURE_TOOL.description]) {
+    assert.doesNotMatch(text, /wave|present|salute|shrug|hand_on_chest/);
+  }
+  for (const gesture of gestures.AVATAR_GESTURES) {
     assert.ok(instruction.includes(gesture), `${gesture} should be available to the host`);
   }
 });
@@ -91,24 +96,18 @@ for (const page of ["app.js", "stage.js"]) {
 
   test(`${page}: rejected gestures report errors and allow a later retry`, () => {
     const f = fixture(page);
-    const { VRMAvatarController } = loadPage(page, {
-      THREE: { Euler: class {}, Quaternion: class {}, Vector3: class {} },
-      ResizeObserver: class { observe() {} },
-    });
-    VRMAvatarController.prototype.setupScene = () => {};
-    VRMAvatarController.prototype.loadModel = () => {};
-    const controller = new VRMAvatarController({}, null, f.app.bus);
+    const controller = makeAvatar(f.app.bus);
     const player = controller.gestures;
-    f.client.handleMessage(f.socket, { toolCall: gestureCall("wave") });
+    f.client.handleMessage(f.socket, { toolCall: gestureCall("tilt_head") });
     f.flush();
     assert.ok(f.sent.at(-1).toolResponse.functionResponses[0].response.error);
     controller.loaded = true;
     player.queue("bow", "previous");
-    f.client.handleMessage(f.socket, { toolCall: gestureCall("wave") });
+    f.client.handleMessage(f.socket, { toolCall: gestureCall("tilt_head") });
     f.flush();
     assert.ok(f.sent.at(-1).toolResponse.functionResponses[0].response.error);
     player.reset(true);
-    f.client.handleMessage(f.socket, { toolCall: gestureCall("wave") });
+    f.client.handleMessage(f.socket, { toolCall: gestureCall("tilt_head") });
     f.flush();
     assert.equal(f.sent.at(-1).toolResponse.functionResponses[0].response.result, "queued");
     assert.equal(f.sent.at(-1).toolResponse.functionResponses[0].scheduling, undefined);
@@ -123,7 +122,7 @@ for (const page of ["app.js", "stage.js"]) {
     f.app.avatar = { outputLevel: 0 };
     const element = { dataset: {}, style: {}, querySelectorAll: () => [] };
     f.app.ui = new Proxy({}, { get: () => element });
-    f.client.handleMessage(f.socket, { toolCall: gestureCall("wave") });
+    f.client.handleMessage(f.socket, { toolCall: gestureCall("tilt_head") });
     f.client.handleMessage(f.socket, { serverContent: { turnComplete: true } });
     f.app.updateUI(0);
     assert.equal(state, "thinking");
@@ -142,8 +141,8 @@ for (const page of ["app.js", "stage.js"]) {
     f.app.bus.on("avatar.gesture", ({ gesture, id }) => events.push({ gesture, id }));
     const setupTools = f.client.setupMessage().setup.tools[0].functionDeclarations.map(tool => tool.name);
     assert.deepEqual(setupTools, ["set_avatar_emotion", "play_avatar_gesture"]);
-    f.client.handleMessage(f.socket, { serverContent: audio, toolCall: gestureCall("wave") });
-    assert.deepEqual(events, [{ gesture: "wave", id: "gesture-wave" }]);
+    f.client.handleMessage(f.socket, { serverContent: audio, toolCall: gestureCall("tilt_head") });
+    assert.deepEqual(events, [{ gesture: "tilt_head", id: "gesture-tilt_head" }]);
     assert.equal(f.stops(), 0);
     f.flush();
     assert.equal(f.sent.at(-1).toolResponse.functionResponses[0].response.result, "queued");
@@ -184,7 +183,7 @@ for (const page of ["app.js", "stage.js"]) {
     f.app.bus.on("avatar.gesture", ({ gesture, id }) => events.push({ gesture, id }));
     f.app.bus.on("avatar.gesture", event => player.queue(event.gesture, event.id));
     f.app.bus.on("avatar.gesture-cancel", ({ ids }) => player.cancel(ids));
-    f.client.handleMessage(f.socket, { serverContent: { interrupted: true }, toolCall: gestureCall("wave") });
+    f.client.handleMessage(f.socket, { serverContent: { interrupted: true }, toolCall: gestureCall("tilt_head") });
     assert.deepEqual(events, []);
     assert.match(f.sent.at(-1).toolResponse.functionResponses[0].response.error, /interrupted/i);
     f.client.handleMessage(f.socket, { toolCall: gestureCall("nod") });
@@ -226,7 +225,7 @@ test("separate tool calls are answered once, after the turn completes", () => {
   const f = fixture("stage.js");
   const replies = () => f.sent.filter(x => x.toolResponse).map(x => x.toolResponse.functionResponses);
   f.client.sendText("環節提示");
-  f.client.handleMessage(f.socket, { toolCall: gestureCall("wave") });
+  f.client.handleMessage(f.socket, { toolCall: gestureCall("tilt_head") });
   f.client.handleMessage(f.socket, { toolCall });
   assert.equal(replies().length, 0);
   f.client.handleMessage(f.socket, { serverContent: { turnComplete: true } });
@@ -492,39 +491,17 @@ test("short packet jitter does not introduce gaps between scheduled audio chunks
 });
 
 for (const page of ["app.js", "stage.js"]) {
-function modelFixture(page) {
-  const requests = [], disposed = [], attached = [], events = [];
-  const { VRMAvatarController, EventBus } = loadPage(page, {
-    GLTFLoader: class {
-      register() {}
-      loadAsync(url, progress) { return new Promise(resolve => requests.push({ url, progress, resolve })); }
-    },
-    VRMUtils: { deepDispose: scene => disposed.push(scene) },
+  test(`${page}: disposing while loading ignores late sprites`, async t => {
+    const f = fixture(page);
+    const controller = makeAvatar(f.app.bus);
+    t.after(() => { delete globalThis.Image; });
+    globalThis.Image = class { async decode() {} };
+    const pending = controller.load();
+    controller.dispose();
+    assert.equal(await pending, false);
+    assert.equal(controller.loaded, false);
+    assert.equal(controller.sprites.size, 0);
   });
-  const bus = new EventBus();
-  bus.on("avatar.loading", data => events.push(data.progress));
-  const controller = Object.assign(Object.create(VRMAvatarController.prototype), {
-    bus, renderer: { dispose() {} }, scene: { add: scene => attached.push(scene), remove() {} },
-    modelUrl: "first.vrm", loadToken: 0, loadProgress: 0, restPose: new Map(),
-    resizeObserver: { disconnect() {} }, prepareModel() {},
-  });
-  const model = () => { const scene = { rotation: {} }; return { scene, userData: { vrm: { scene } } }; };
-  return { controller, requests, disposed, attached, events, model };
-}
-
-test(`${page}: disposing during model loading releases both the scene and late result`, async () => {
-  const f = modelFixture(page);
-  const pending = f.controller.loadModel();
-  const scene = f.controller.scene;
-  f.controller.dispose();
-  const late = f.model();
-  f.requests[0].resolve(late);
-  await pending;
-  assert.deepEqual(f.attached, []);
-  assert.deepEqual(f.disposed, [scene, late.scene]);
-  assert.equal(f.controller.loaded, false);
-});
-
 
   test(`${page}: final failure resets the call and PTT`, async () => {
     const f = fixture(page);
@@ -912,4 +889,52 @@ test("a TTS failure never silently falls back to another voice or local synthesi
   await assert.rejects(synthesize("", "aoede", "test"), /金鑰/);
   await assert.rejects(synthesize("key", "aoede", "test"), /429/);
   assert.equal(calls, 1);
+});
+
+function makeAvatar(bus) {
+  const canvas = { getContext() {}, addEventListener() {}, removeEventListener() {}, getBoundingClientRect: () => ({}) };
+  globalThis.OffscreenCanvas = class { getContext() {} };
+  try { return new LunaAvatarController(canvas, bus); }
+  finally { delete globalThis.OffscreenCanvas; }
+}
+
+test("Luna has all 33 images for the 11 supported emotions", () => {
+  assert.equal(emotions.AVATAR_EMOTIONS.length, 11);
+  assert.equal(new Set(LUNA_SPRITE_KEYS).size, 33);
+  for (const key of LUNA_SPRITE_KEYS) {
+    assert.equal(readFileSync(new URL("avatars/luna/" + key + ".webp", root)).toString("ascii", 8, 12), "WEBP");
+  }
+});
+
+test("stage listening follows remote PCM only during PTT and leaves samples intact", () => {
+  const { app } = fixture("stage.js");
+  const avatar = makeAvatar(app.bus);
+  const forwarded = [];
+  app.gemini.sendAudio = bytes => forwarded.push(bytes);
+  app.bus.emit("avatar.state", { state: "listening" });
+  const message = { type: "audio", bytes: Uint8Array.of(0, 64) };
+  app.handlePeerData(message);
+  avatar.update(.05);
+  assert.equal(avatar.layers.cur, "neutral");
+  app.pttActive = true;
+  app.handlePeerData(message);
+  avatar.update(.05);
+  assert.equal(avatar.layers.cur, "curious");
+  assert.deepEqual(forwarded, [Uint8Array.of(0, 64)]);
+  for (let i = 0; i < 15; i++) avatar.update(.1);
+  assert.equal(avatar.layers.cur, "neutral");
+  avatar.dispose();
+});
+
+test("failed sprite decoding reports a load error without a ready event", async t => {
+  const { app } = fixture("app.js");
+  const avatar = makeAvatar(app.bus);
+  const events = [];
+  app.bus.on("avatar.ready", () => events.push("ready"));
+  app.bus.on("avatar.error", error => events.push(error.message));
+  t.after(() => { delete globalThis.Image; });
+  globalThis.Image = class { async decode() { throw new Error("Invalid WebP"); } };
+  assert.equal(await avatar.load(), false);
+  assert.deepEqual(events, ["Invalid WebP"]);
+  avatar.dispose();
 });
