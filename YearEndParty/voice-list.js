@@ -1,6 +1,16 @@
 // gemini-4-live 的預設聲音超過 2000 種（依語言分組），改由 Voices API 載入，讓設定頁可以挑選。
 const VOICES_URL = "https://generativelanguage.googleapis.com/v1beta/voices";
 const MAX_PAGES = 10;
+const DEFAULT_VOICE = "aoede";
+// 舊版 30 種聲音中，Voices API 標示為 female 的 13 種；需與 stage.html／index.html 的預設選項一致。
+const BUILTIN_FEMALE_VOICES = Object.freeze(["zephyr", "kore", "leda", "aoede", "callirrhoe", "autonoe", "despina", "erinome", "laomedeia", "achernar", "gacrux", "vindemiatrix", "sulafat"]);
+
+// femaleVoiceOnly 表示這筆設定是在只列女聲之後存的；更早的設定可能是男聲，只認得內建女聲。
+function toFemaleVoice({ voice, femaleVoiceOnly } = {}) {
+  if (femaleVoiceOnly && voice) return voice;
+  const id = String(voice || "").toLowerCase();
+  return BUILTIN_FEMALE_VOICES.includes(id) ? id : DEFAULT_VOICE;
+}
 
 async function fetchVoiceCatalog(apiKey, { fetchImpl = globalThis.fetch } = {}) {
   if (!apiKey) throw new Error("請先填入 Gemini API key，再載入聲音清單。");
@@ -12,8 +22,8 @@ async function fetchVoiceCatalog(apiKey, { fetchImpl = globalThis.fetch } = {}) 
     if (!response?.ok) throw new Error(`聲音清單載入失敗（HTTP ${response?.status || "unknown"}）。`);
     const body = await response.json();
     for (const item of body.voices || []) {
-      if (!item?.id) continue;
-      const details = [item.gender, item.persona].filter(Boolean).join(" · ");
+      if (!item?.id || item.gender !== "female") continue;
+      const details = item.persona || "";
       voices.push({ id: String(item.id), label: `${item.display_name || item.id}${details ? ` · ${details}` : ""}`, language: item.language_code || "other" });
     }
     token = body.next_page_token || "";
@@ -70,4 +80,4 @@ async function populateVoiceControls({ apiKey, voiceSelect, languageSelect, fetc
   return { count: voices.length, languages: languages.length };
 }
 
-export { ensureVoiceOption, fetchVoiceCatalog, fillVoiceSelect, listVoiceLanguages, populateVoiceControls };
+export { BUILTIN_FEMALE_VOICES, DEFAULT_VOICE, toFemaleVoice, ensureVoiceOption, fetchVoiceCatalog, fillVoiceSelect, listVoiceLanguages, populateVoiceControls };

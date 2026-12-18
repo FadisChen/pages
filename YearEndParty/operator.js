@@ -185,6 +185,7 @@ import { normalizeShowConfig } from "./show-config.js";
     }
     sendSegment(segment) {
       if (!this.showConfig || !this.dataConn?.open || !this.geminiReady || this.pttActive) return;
+      console.log("[nami] operator → stage", { type: "segment", id: segment.id });
       this.dataConn.send({ type: "segment", id: segment.id });
     }
     markSegmentActive(id) {
@@ -194,6 +195,7 @@ import { normalizeShowConfig } from "./show-config.js";
     sendNote() {
       const text = this.ui.noteInput.value.trim();
       if (!text || !this.dataConn?.open || !this.geminiReady || this.pttActive) return;
+      console.log("[nami] operator → stage", { type: "note", text });
       this.dataConn.send({ type: "note", text });
       this.ui.noteInput.value = "";
     }

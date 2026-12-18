@@ -42,9 +42,10 @@ function fixture(name) {
   const client = new GeminiLiveClient(bus);
   const socket = { readyState: 1, send: (raw) => sent.push(JSON.parse(raw)), close() {} };
   Object.assign(client, { socket, ready: true, stopped: false, config: { voice: "Aoede" } });
+  const flush = () => client.sendToolResponses(client.socket);
   app.gemini = client;
   app.bindEvents();
-  return { app, client, socket, played, sent, stops: () => stops };
+  return { app, client, socket, played, sent, flush, stops: () => stops };
 }
 
 const audio = { modelTurn: { parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: "AQA=" } }] } };
@@ -79,7 +80,8 @@ for (const page of ["app.js", "stage.js"]) {
     f.client.handleMessage(f.socket, { toolCall });
     f.client.handleMessage(f.socket, { toolCall: { functionCalls: [{ ...toolCall.functionCalls[0], id: "emotion-2" }] } });
     assert.equal(applied.length, 1);
-    assert.ok(f.sent.at(-1).toolResponse.functionResponses[0].response.error);
+    f.flush();
+    assert.ok(f.sent.at(-1).toolResponse.functionResponses.at(-1).response.error);
     f.client.handleMessage(f.socket, { serverContent: { ...audio, turnComplete: true } });
     f.client.handleMessage(f.socket, { toolCall });
     assert.equal(applied.length, 2);
@@ -96,13 +98,16 @@ for (const page of ["app.js", "stage.js"]) {
     const controller = new VRMAvatarController({}, null, f.app.bus);
     const player = controller.gestures;
     f.client.handleMessage(f.socket, { toolCall: gestureCall("wave") });
+    f.flush();
     assert.ok(f.sent.at(-1).toolResponse.functionResponses[0].response.error);
     controller.loaded = true;
     player.queue("bow", "previous");
     f.client.handleMessage(f.socket, { toolCall: gestureCall("wave") });
+    f.flush();
     assert.ok(f.sent.at(-1).toolResponse.functionResponses[0].response.error);
     player.reset(true);
     f.client.handleMessage(f.socket, { toolCall: gestureCall("wave") });
+    f.flush();
     assert.equal(f.sent.at(-1).toolResponse.functionResponses[0].response.result, "queued");
     assert.equal(f.sent.at(-1).toolResponse.functionResponses[0].scheduling, undefined);
   });
@@ -138,9 +143,11 @@ for (const page of ["app.js", "stage.js"]) {
     f.client.handleMessage(f.socket, { serverContent: audio, toolCall: gestureCall("wave") });
     assert.deepEqual(events, [{ gesture: "wave", id: "gesture-wave" }]);
     assert.equal(f.stops(), 0);
+    f.flush();
     assert.equal(f.sent.at(-1).toolResponse.functionResponses[0].response.result, "queued");
-    assert.equal(f.sent.at(-1).toolResponse.functionResponses[0].response.scheduling, undefined);
+    assert.equal(f.sent.at(-1).toolResponse.functionResponses[0].scheduling, "SILENT");
     f.client.handleMessage(f.socket, { toolCall: gestureCall("nod") });
+    f.flush();
     assert.equal(f.sent.at(-1).toolResponse.functionResponses[0].response.error, "At most one Avatar gesture is allowed per response.");
     f.client.handleMessage(f.socket, { serverContent: { turnComplete: true } });
     f.client.handleMessage(f.socket, { toolCall: gestureCall("nod") });
@@ -150,6 +157,7 @@ for (const page of ["app.js", "stage.js"]) {
   test(`${page}: calls in one toolCall are answered in a single toolResponse`, () => {
     const f = fixture(page);
     f.client.handleMessage(f.socket, { toolCall: { functionCalls: [...gestureCall("bow").functionCalls, ...toolCall.functionCalls] } });
+    f.flush();
     const responses = f.sent.filter(x => x.toolResponse);
     assert.equal(responses.length, 1);
     assert.deepEqual(responses[0].toolResponse.functionResponses.map(r => r.name), ["play_avatar_gesture", "set_avatar_emotion"]);
@@ -190,6 +198,7 @@ for (const page of ["app.js", "stage.js"]) {
     f.client.handleMessage(f.socket, { serverContent: audio });
     f.client.handleMessage(f.socket, { toolCall });
     assert.equal(f.stops(), 0);
+    f.flush();
     assert.equal(f.sent.filter(x => x.toolResponse).length, 1);
   });
 
@@ -210,6 +219,24 @@ for (const page of ["app.js", "stage.js"]) {
     assert.deepEqual(f.played, []);
   });
 }
+
+test("separate tool calls are answered once, after the turn completes", () => {
+  const f = fixture("stage.js");
+  const replies = () => f.sent.filter(x => x.toolResponse).map(x => x.toolResponse.functionResponses);
+  f.client.sendText("環節提示");
+  f.client.handleMessage(f.socket, { toolCall: gestureCall("wave") });
+  f.client.handleMessage(f.socket, { toolCall });
+  assert.equal(replies().length, 0);
+  f.client.handleMessage(f.socket, { serverContent: { turnComplete: true } });
+  assert.equal(replies().length, 1);
+  assert.equal(replies()[0].length, 2);
+  assert.ok(replies()[0].every(r => r.scheduling === undefined)); // 尚未開口，要讓模型接著講
+  f.client.handleMessage(f.socket, { serverContent: { ...audio, turnComplete: true } });
+  f.client.handleMessage(f.socket, { toolCall });
+  f.client.handleMessage(f.socket, { serverContent: { turnComplete: true } });
+  assert.equal(replies()[1][0].scheduling, "SILENT"); // 已講過，晚到的 tool 不得再觸發語音
+  assert.equal(f.client.responsePending, false);
+});
 
 test("remote PTT: delayed media tail is not lost when release arrives first", () => {
   const f = fixture("stage.js");
@@ -424,12 +451,13 @@ test("tool results are not sent to a replaced socket", () => {
   const f = fixture("stage.js"), errors = [];
   f.app.bus.on("gemini.error", error => errors.push(error.message));
   f.client.socket = { readyState: 1, send() {} };
-  f.client.sendToolResponses(f.socket, [[toolCall.functionCalls[0], { ok: true }]]);
+  f.client.toolQueue.push([toolCall.functionCalls[0], { ok: true }]);
+  f.client.sendToolResponses(f.socket);
   assert.equal(f.sent.length, 0);
   assert.match(errors[0], /工具結果未送出/);
 });
 
-test("voice choice is pinned for the session and defaults to Aoede when empty", () => {
+test("voice choice is pinned for the session and defaults to aoede when empty", () => {
   const f = fixture("stage.js");
   f.client.connect = () => {};
   f.socket.close = () => {};
@@ -441,7 +469,7 @@ test("voice choice is pinned for the session and defaults to Aoede when empty", 
   f.client.resumptionHandle = "resume-same-session";
   assert.equal(voice(), "Aoede");
   f.client.start({ voice: " " });
-  assert.equal(voice(), "Aoede");
+  assert.equal(voice(), "aoede");
 });
 
 test("short packet jitter does not introduce gaps between scheduled audio chunks", () => {
@@ -481,21 +509,6 @@ function modelFixture(page) {
   const model = () => { const scene = { rotation: {} }; return { scene, userData: { vrm: { scene } } }; };
   return { controller, requests, disposed, attached, events, model };
 }
-
-test(`${page}: rapid model switching disposes stale results and ignores their progress`, async () => {
-  const f = modelFixture(page);
-  const first = f.controller.loadModel();
-  const second = f.controller.switchModel("second.vrm");
-  f.requests[0].progress({ loaded: 90, total: 100 });
-  assert.deepEqual(f.events, [0, 0]);
-  const old = f.model(), current = f.model();
-  f.requests[1].resolve(current);
-  await second;
-  f.requests[0].resolve(old);
-  await first;
-  assert.deepEqual(f.attached, [current.scene]);
-  assert.deepEqual(f.disposed, [old.scene]);
-});
 
 test(`${page}: disposing during model loading releases both the scene and late result`, async () => {
   const f = modelFixture(page);

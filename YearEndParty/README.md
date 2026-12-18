@@ -47,7 +47,10 @@ python3 -m http.server 4173
 
 - **每個環節重新連線**：operator 按下 Rundown 環節按鈕時，stage 以 `GeminiLiveClient.switchSegment()` 乾淨結束目前連線，建立全新 session（不續傳舊對話、重置 resumption handle），連上後先把環境資訊當成歷史送出，再送該環節的 `context` 讓 Nami 開口。重連期間 PTT 暫停，連上後恢復。環節仍由工作人員手動切換，不依時間表自動切換。尚未開始對話時按環節按鈕只會更新目前環節，不會連線。
 - **閒置 keepalive**：Bidi 連線 120 秒沒有任何 client 訊息會被伺服器以 1008 關閉（實測在 02:00 發生）。連線後每 30 秒送一則不觸發回覆的空 `clientContent`；若仍被閒置關閉，會立即重連且不計入 3 次失敗上限。
-- **聲音選擇**：設定頁「聲音語言」旁的「載入清單」會用目前填的 API key 呼叫 Voices API（`GET /v1beta/voices?type=prebuilt`），載入 2000 多種聲音，先選語言再從 Voice 挑選，下次連線生效。清單不會快取，每次需要時才載入。預設仍是 Aoede。
+- **聲音選擇**：只提供女聲。預設選單是 13 種 Voices API 標示為 female 的聲音（預設 `aoede`）；「載入清單」用目前填的 API key 呼叫 `GET /v1beta/voices?type=prebuilt`，只列其中的女聲（約 1,100 種），先選語言再挑聲音，下次連線生效。
+- **角色模型**：固定使用 `shamini`。
+- **Tool 回覆**：gemini-4-live 每收到一則非 `SILENT` 的 `toolResponse` 就會再講一輪，所以 tool 結果會等該輪 `turnComplete` 後一次回傳，已經講過話時帶 `scheduling: "SILENT"`（與 `response` 同層才有效）。
+- **除錯 log**：DevTools console 以 `[nami` 過濾，可看到每條連線（`s`）、每輪（`t`）的送出與接收事件，不含 API key 與音訊。
 - 免費層 API key 的輸入輸出會被 Google 用來改進產品，且尾牙的人名與公司情境會送出；正式場建議使用付費層。
 
 ## 浮動視窗（切換分頁時 Avatar 仍浮在最上層）
@@ -96,7 +99,7 @@ YearEndParty/
 
 已將 Avatar 的模型生命週期及通話清理修正套用到單機與投影端，保留手動 PTT、句尾音訊順序與既有浮動視窗流程：
 
-- 快速切換模型時，忽略舊載入的進度並釋放晚到的模型；銷毀場景時也會使待處理載入失效。
+- 銷毀場景時會使待處理的模型載入失效，並釋放晚到的模型。
 - Gemini 最終連線失敗時結束通話、停止播放並重設按鈕；單機同時釋放麥克風。重連期間保留通話，PTT 暫時停用。
 - 投影端將失敗狀態傳給手機，手機停止目前 PTT 並停用控制，保留配對與麥克風待命；可在投影端重新開始通話，或在手機按「離線」釋放麥克風。
 - 單機在等待麥克風停止完成前，先清理通話狀態，避免舊通話覆蓋新通話。
@@ -104,4 +107,4 @@ YearEndParty/
 
 回歸測試包含上述模型競態、最終失敗、狀態通知、通話重啟，以及退出浮動視窗時保留場景與音訊的邏輯。Edge 測試使用真實 AudioWorklet 與虛擬麥克風，並驗證 Gemini 失敗通知會結束按住中的 PTT、保留配對。Gemini 與配對傳輸為模擬，浮動視窗及模型的實際視覺效果仍需人工驗收。
 
-在 repo 根目錄執行 `node --test YearEndParty/tests/host-regressions.test.mjs YearEndParty/tests/gestures.test.mjs` 驗證音訊與動作時序；`node YearEndParty/tests/browser-smoke.mjs` 使用已安裝的 Edge 與虛擬麥克風檢查收音流程（可用 `YEP_BROWSER` 環境變數指定 Chromium 路徑）。啟動本地 HTTP server 後，也可用 `YearEndParty/tests/browser-gesture-semantics.js` 的 Playwright callback 檢查五個 VRM 模型在單機頁與投影舞台頁的動作位置、掌心方向及逐幀出框。測試不呼叫 Gemini，真實辨識、聲線品質與 VRM 動作畫面仍需按 [`ARCHITECTURE_PLAN.md`](./ARCHITECTURE_PLAN.md) 實機驗收。
+在 repo 根目錄執行 `node --test YearEndParty/tests/host-regressions.test.mjs YearEndParty/tests/gestures.test.mjs` 驗證音訊與動作時序；`node YearEndParty/tests/browser-smoke.mjs` 使用已安裝的 Edge 與虛擬麥克風檢查收音流程（可用 `YEP_BROWSER` 環境變數指定 Chromium 路徑）。啟動本地 HTTP server 後，也可用 `YearEndParty/tests/browser-gesture-semantics.js` 的 Playwright callback 檢查 shamini 模型在單機頁與投影舞台頁的動作位置、掌心方向及逐幀出框。測試不呼叫 Gemini，真實辨識、聲線品質與 VRM 動作畫面仍需按 [`ARCHITECTURE_PLAN.md`](./ARCHITECTURE_PLAN.md) 實機驗收。

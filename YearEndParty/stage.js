@@ -11,7 +11,7 @@ import { AvatarGesturePlayer } from "./avatar-gestures.js";
 import { collectSessionContext } from "./session-context.js";
 import { randomRoomCode, createPeer } from "./webrtc-link.js";
 import { DEFAULT_SHOW_CONFIG, loadShowConfig, resolveSegment } from "./show-config.js";
-import { ensureVoiceOption, populateVoiceControls } from "./voice-list.js";
+import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice } from "./voice-list.js";
 
 // stage.js — 投影端筆電使用：只負責顯示 Avatar、連線 Gemini Live、播放語音（接會場音響）。
 // 不做任何現場控制——push-to-talk 與 Rundown 環節切換的指令，全部來自手機（operator.html）
@@ -26,21 +26,13 @@ import { ensureVoiceOption, populateVoiceControls } from "./voice-list.js";
   "use strict";
 
   const SETTINGS_KEY = "year-end-party.stage.settings.v1";
-  const AVATAR_MODELS = Object.freeze([
-    { id: "shamini", name: "Shamini", url: "../vrm/shamini.vrm", mouthIntensity: .45 },
-    { id: "springsnow", name: "SpringSnow", url: "../vrm/SpringSnow.vrm", mouthIntensity: 1 },
-    { id: "mia", name: "Mia", url: "../vrm/mia.vrm", mouthIntensity: .6 },
-    { id: "sha", name: "Sha", url: "../vrm/sha.vrm", mouthIntensity: .45 },
-    { id: "su", name: "Su", url: "../vrm/su.vrm", mouthIntensity: .45 },
-    { id: "purple", name: "Purple", url: "../vrm/Purple.vrm", mouthIntensity: 1 },
-  ]);
-  const DEFAULT_AVATAR_MODEL_ID = AVATAR_MODELS[0].id;
+  const AVATAR_MODEL = Object.freeze({ url: "../vrm/shamini.vrm", mouthIntensity: .45 });
   const NATURAL_ARM_DROP = 1.25;
   const STATES = Object.freeze({ IDLE: "idle", LISTENING: "listening", THINKING: "thinking", SPEAKING: "speaking", INTERRUPTED: "interrupted" });
   const EMOTIONS = AVATAR_EMOTIONS;
   const STATE_LABELS = Object.freeze({ idle: "待機中", listening: "聆聽中", thinking: "思考中", speaking: "主持中", interrupted: "被打斷" });
   const STATE_COPY = Object.freeze({ idle: "等待遙控端下指令", listening: "正在聽工作人員說話", thinking: "讓我想一下", speaking: "主持詞正在變成表情", interrupted: "收到，請繼續說" });
-  const DEFAULT_USER_SETTINGS = Object.freeze({ voice: "Aoede", thinking: "", userSystemPrompt: DEFAULT_USER_SYSTEM_PROMPT, apiKey: "", avatarModel: DEFAULT_AVATAR_MODEL_ID });
+  const DEFAULT_USER_SETTINGS = Object.freeze({ voice: DEFAULT_VOICE, thinking: "", userSystemPrompt: DEFAULT_USER_SYSTEM_PROMPT, apiKey: "" });
 
   class EventBus {
     constructor() { this.listeners = new Map(); }
@@ -149,11 +141,11 @@ import { ensureVoiceOption, populateVoiceControls } from "./voice-list.js";
   }
 
   class VRMAvatarController {
-    constructor(canvas, interactionSurface, bus, modelUrl) {
+    constructor(canvas, interactionSurface, bus) {
       this.canvas = canvas;
       this.interactionSurface = interactionSurface || canvas.parentElement || canvas;
       this.bus = bus;
-      this.modelUrl = modelUrl || AVATAR_MODELS[0].url;
+      this.modelUrl = AVATAR_MODEL.url;
       this.renderer = null;
       this.scene = null;
       this.camera = null;
@@ -294,18 +286,13 @@ import { ensureVoiceOption, populateVoiceControls } from "./voice-list.js";
         queueMicrotask(() => this.bus.emit("avatar.error", error instanceof Error ? error : new Error(String(error))));
       }
     }
-    async switchModel(url) {
-      if (!url || url === this.modelUrl) return;
-      this.modelUrl = url;
-      await this.loadModel();
-    }
     async loadModel() {
       if (!this.renderer) return;
       const requestToken = ++this.loadToken;
       this.gestures?.reset(true);
       this.loaded = false;
       this.loadProgress = 0;
-      this.mouthIntensity = AVATAR_MODELS.find((model) => model.url === this.modelUrl)?.mouthIntensity ?? 1;
+      this.mouthIntensity = AVATAR_MODEL.mouthIntensity;
       if (this.vrm?.scene) {
         this.scene.remove(this.vrm.scene);
         VRMUtils.deepDispose(this.vrm.scene);
@@ -571,15 +558,13 @@ import { ensureVoiceOption, populateVoiceControls } from "./voice-list.js";
     constructor() {
       this.bus = new EventBus();
       this.ui = collectUI();
-      populateAvatarModelSelect(this.ui.avatarModel);
       this.settings = loadSettings();
       this.showConfig = DEFAULT_SHOW_CONFIG;
       this.showConfigReady = false;
       this.stateMachine = new AvatarStateMachine(this.bus);
       this.audioPlayer = new GeminiAudioPlayer(this.bus);
       this.lipSync = new LipSyncEngine(this.audioPlayer, this.bus);
-      const initialModel = AVATAR_MODELS.find((model) => model.id === this.settings.avatarModel) || AVATAR_MODELS[0];
-      this.avatar = new VRMAvatarController(this.ui.avatarCanvas, this.ui.stageVisual, this.bus, initialModel.url);
+      this.avatar = new VRMAvatarController(this.ui.avatarCanvas, this.ui.stageVisual, this.bus);
       this.gemini = new GeminiLiveClient(this.bus);
       this.peerLink = new PeerLink(this.bus);
       this.callActive = false;
@@ -624,11 +609,6 @@ import { ensureVoiceOption, populateVoiceControls } from "./voice-list.js";
       this.ui.toggleKey.addEventListener("click", () => { const visible = this.ui.apiKey.type === "text"; this.ui.apiKey.type = visible ? "password" : "text"; this.ui.toggleKey.textContent = visible ? "show" : "hide"; });
       this.ui.settingsForm.addEventListener("input", () => this.saveSettings());
       this.ui.loadVoices.addEventListener("click", () => this.loadVoiceList());
-      this.ui.avatarModel.addEventListener("change", () => {
-        this.saveSettings();
-        const model = AVATAR_MODELS.find((entry) => entry.id === this.settings.avatarModel);
-        if (model) this.avatar.switchModel(model.url);
-      });
 
       this.bus.on("avatar.loading", ({ progress }) => { this.ui.modelStatus.textContent = `VRM / ${progress > 0 ? `${Math.round(progress * 100)}%` : "LOADING"}`; });
       this.bus.on("avatar.ready", () => { this.ui.modelStatus.textContent = "VRM / READY"; });
@@ -665,6 +645,7 @@ import { ensureVoiceOption, populateVoiceControls } from "./voice-list.js";
     }
     handlePeerData(message) {
       if (!message || typeof message !== "object") return;
+      if (message.type !== "audio") console.log(`[nami] stage ← operator ${JSON.stringify(message)}`);
       if (message.type === "ptt") { message.active ? this.startPtt() : this.stopPtt(); return; }
       if (message.type === "audio") {
         const bytes = message.bytes instanceof ArrayBuffer ? new Uint8Array(message.bytes) : message.bytes;
@@ -706,16 +687,14 @@ import { ensureVoiceOption, populateVoiceControls } from "./voice-list.js";
       this.ui.thinking.value = this.settings.thinking;
       this.ui.userSystemPrompt.value = this.settings.userSystemPrompt || DEFAULT_USER_SYSTEM_PROMPT;
       this.ui.apiKey.value = this.settings.apiKey || "";
-      this.ui.avatarModel.value = this.settings.avatarModel;
     }
     saveSettings() {
-      const avatarModel = AVATAR_MODELS.some((entry) => entry.id === this.ui.avatarModel.value) ? this.ui.avatarModel.value : DEFAULT_AVATAR_MODEL_ID;
       this.settings = {
         voice: this.ui.voice.value,
         thinking: this.ui.thinking.value,
         userSystemPrompt: this.ui.userSystemPrompt.value.trim() || DEFAULT_USER_SYSTEM_PROMPT,
         apiKey: this.ui.apiKey.value.trim(),
-        avatarModel,
+        femaleVoiceOnly: true,
       };
       try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings)); } catch (_) { /* storage may be blocked */ }
     }
@@ -946,28 +925,17 @@ import { ensureVoiceOption, populateVoiceControls } from "./voice-list.js";
     const byId = (id) => document.getElementById(id);
     return {
       avatarCanvas: byId("avatarCanvas"), stageVisual: byId("stageVisual"), modelStatus: byId("modelStatus"), stageCard: byId("stageCard"), avatarStateLabel: byId("avatarStateLabel"), stageStateCopy: byId("stageStateCopy"), outputLevelValue: byId("outputLevelValue"), outputLevelBar: byId("outputLevelBar"), currentSegmentLabel: byId("currentSegmentLabel"),
-      startCall: byId("startCall"), callButtonIcon: byId("callButtonIcon"), callButtonLabel: byId("callButtonLabel"), settingsButton: byId("settingsButton"), settingsDialog: byId("settingsDialog"), closeSettings: byId("closeSettings"), connectionBadge: byId("connectionBadge"), settingsForm: byId("settingsForm"), apiKey: byId("apiKey"), toggleKey: byId("toggleKey"), voice: byId("voice"), voiceLang: byId("voiceLang"), loadVoices: byId("loadVoices"), thinking: byId("thinking"), avatarModel: byId("avatarModel"), userSystemPrompt: byId("userSystemPrompt"), sessionClock: byId("sessionClock"), toastRegion: byId("toastRegion"),
+      startCall: byId("startCall"), callButtonIcon: byId("callButtonIcon"), callButtonLabel: byId("callButtonLabel"), settingsButton: byId("settingsButton"), settingsDialog: byId("settingsDialog"), closeSettings: byId("closeSettings"), connectionBadge: byId("connectionBadge"), settingsForm: byId("settingsForm"), apiKey: byId("apiKey"), toggleKey: byId("toggleKey"), voice: byId("voice"), voiceLang: byId("voiceLang"), loadVoices: byId("loadVoices"), thinking: byId("thinking"), userSystemPrompt: byId("userSystemPrompt"), sessionClock: byId("sessionClock"), toastRegion: byId("toastRegion"),
       pairPanel: byId("pairPanel"), roomCode: byId("roomCode"), roomUrl: byId("roomUrl"), qrCanvas: byId("qrCanvas"), qrLink: byId("qrLink"), peerBadge: byId("peerBadge"),
       pipButton: byId("pipButton"),
     };
-  }
-
-  function populateAvatarModelSelect(select) {
-    select.innerHTML = "";
-    for (const model of AVATAR_MODELS) {
-      const option = document.createElement("option");
-      option.value = model.id;
-      option.textContent = model.name;
-      select.append(option);
-    }
   }
 
   function loadSettings() {
     try {
       const localSaved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "null");
       const saved = { ...DEFAULT_USER_SETTINGS, ...(localSaved && typeof localSaved === "object" ? localSaved : {}) };
-      const avatarModel = AVATAR_MODELS.some((model) => model.id === saved.avatarModel) ? saved.avatarModel : DEFAULT_AVATAR_MODEL_ID;
-      return { voice: saved.voice, thinking: saved.thinking, userSystemPrompt: saved.userSystemPrompt || DEFAULT_USER_SYSTEM_PROMPT, apiKey: saved.apiKey, avatarModel };
+      return { voice: toFemaleVoice(saved), thinking: saved.thinking, userSystemPrompt: saved.userSystemPrompt || DEFAULT_USER_SYSTEM_PROMPT, apiKey: saved.apiKey };
     } catch (_) {
       return { ...DEFAULT_USER_SETTINGS };
     }

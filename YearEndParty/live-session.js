@@ -1,6 +1,7 @@
 import { AVATAR_EMOTION_TOOL, createAvatarToolResponse, normalizeAvatarEmotion } from "./avatar-emotions.js";
 import { AVATAR_GESTURE_TOOL, normalizeAvatarGesture } from "./avatar-gestures.js";
 import { normalizeTranscript } from "./transcript.js";
+import { DEFAULT_VOICE } from "./voice-list.js";
 import { GEMINI_LIVE_MODEL, buildSystemInstruction } from "./host-config.js";
 
 const WS_BASE = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
@@ -8,6 +9,33 @@ const AUDIO_OUTPUT_RATE = 24000;
 // Bidi 連線 120 秒沒有任何 client 訊息會被伺服器以 1008 關閉（PTT 模式下整段不說話就會發生），
 // 所以閒置時每 30 秒送一則不觸發回應的空 clientContent。
 const KEEPALIVE_INTERVAL_MS = 30000;
+const TOOL_REPLY_FALLBACK_MS = 2000; // toolCall 晚於 turnComplete 時的保底回傳
+// 除錯 log：DevTools console 以「[nami」過濾。s＝第幾條 WebSocket、t＝該 socket 第幾輪。不記錄音訊內容與 API key。
+function describeOutgoing(message) {
+  if (message.setup) return `setup voice=${message.setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName}`;
+  if (message.clientContent) return `clientContent turnComplete=${message.clientContent.turnComplete} text=${JSON.stringify(message.clientContent.turns[0].parts[0].text.slice(0, 30))}`;
+  if (message.toolResponse) return `toolResponse ${JSON.stringify(message.toolResponse.functionResponses)}`;
+  if (message.realtimeInput?.activityStart) return "activityStart";
+  if (message.realtimeInput?.activityEnd) return "activityEnd";
+  return "";
+}
+function describeIncoming(message, firstAudio) {
+  const content = message.serverContent;
+  const notes = [];
+  if (message.setupComplete) notes.push("setupComplete");
+  for (const call of message.toolCall?.functionCalls || []) notes.push(`toolCall ${call.name} id=${call.id} args=${JSON.stringify(call.args)}`);
+  if (message.toolCallCancellation) notes.push(`toolCallCancellation ${message.toolCallCancellation.ids}`);
+  if (firstAudio) notes.push(`audio start ${firstAudio}`);
+  if (content?.outputTranscription?.text) notes.push(`said ${JSON.stringify(content.outputTranscription.text)}`);
+  if (content?.interrupted) notes.push("interrupted");
+  if (content?.generationComplete) notes.push("generationComplete");
+  if (content?.turnComplete) notes.push("turnComplete");
+  const status = content?.interactionStatus || message.interactionStatus;
+  if (status) notes.push(`interactionStatus=${status}`);
+  if (message.goAway) notes.push("goAway");
+  if (message.error) notes.push(`error ${message.error.message}`);
+  return notes.join(" | ");
+}
 class GeminiLiveClient {
   constructor(bus) {
     this.bus = bus;
@@ -23,6 +51,9 @@ class GeminiLiveClient {
     this.interactionStatus = "";
     this.turnHadTool = false;
     this.emotionUsed = false;
+    this.toolQueue = [];
+    this.toolTimer = null;
+    this.replied = false;
     this.playbackPending = false;
     this.goAway = false;
     this.suppressAudio = false;
@@ -31,11 +62,14 @@ class GeminiLiveClient {
     this.turnHadAudio = false;
     this.pendingSegmentContext = "";
     this.keepaliveTimer = null;
+    this.socketSeq = 0;
+    this.turnSeq = 0;
+    this.audioLogged = false;
     bus.on("audio.drained", () => { this.playbackPending = false; this.reconnectWhenIdle(); });
   }
   start(config) {
     this.disconnect(false);
-    this.config = { ...config, voice: String(config.voice || "Aoede").trim() || "Aoede" };
+    this.config = { ...config, voice: String(config.voice || DEFAULT_VOICE).trim() || DEFAULT_VOICE };
     this.stopped = false;
     this.failures = 0;
     this.suppressAudio = false;
@@ -49,6 +83,7 @@ class GeminiLiveClient {
     this.interactionStatus = "";
     this.turnHadTool = false;
     this.emotionUsed = false;
+    this.clearToolQueue();
     this.stopped = true;
     this.stopKeepalive();
     this.pendingSegmentContext = "";
@@ -98,6 +133,7 @@ class GeminiLiveClient {
     this.interactionStatus = "";
     this.turnHadTool = false;
     this.emotionUsed = false;
+    this.clearToolQueue();
     this.ready = false;
     this.inputActive = false;
     this.responsePending = false;
@@ -113,15 +149,19 @@ class GeminiLiveClient {
     try { socket = new WebSocket(`${WS_BASE}?key=${encodeURIComponent(this.config.apiKey)}`); }
     catch (error) { this.fail(error); return; }
     this.socket = socket;
+    this.socketSeq += 1;
+    this.turnSeq = 1;
+    this.audioLogged = false;
+    this.log(`connect reconnecting=${reconnecting}`);
     socket.binaryType = "arraybuffer";
-    socket.onopen = () => { if (socket !== this.socket) return; try { socket.send(JSON.stringify(this.setupMessage())); } catch (error) { this.fail(error); } };
+    socket.onopen = () => { if (socket !== this.socket) return; try { const setup = this.setupMessage(); this.log(`→ ${describeOutgoing(setup)}`); socket.send(JSON.stringify(setup)); } catch (error) { this.fail(error); } };
     let messages = Promise.resolve();
     socket.onmessage = (event) => { messages = messages.then(() => this.handleRawMessage(socket, event.data)); };
     socket.onclose = (event) => this.handleClose(socket, event);
   }
   setupMessage() {
     const generationConfig = { responseModalities: ["AUDIO"] };
-    generationConfig.speechConfig = { voiceConfig: { prebuiltVoiceConfig: { voiceName: this.config.voice || "Aoede" } } };
+    generationConfig.speechConfig = { voiceConfig: { prebuiltVoiceConfig: { voiceName: this.config.voice || DEFAULT_VOICE } } };
     const setup = {
       model: `models/${GEMINI_LIVE_MODEL}`,
       generationConfig,
@@ -147,6 +187,7 @@ class GeminiLiveClient {
   activityStart() {
     if (!this.isConnected() || this.inputActive) return false;
     this.inputActive = true;
+    this.replied = false;
     this.suppressAudio = this.responsePending;
     this.playbackPending = false;
     this.bus.emit("gemini.input-start", {});
@@ -167,10 +208,20 @@ class GeminiLiveClient {
     this.send({ clientContent: { turns: [{ role: "user", parts: [{ text: String(text).trim() }] }], turnComplete: true } });
     this.suppressAudio = false;
     this.responsePending = true;
+    this.replied = false;
     return true;
   }
   sendAudioNow(bytes) { this.send({ realtimeInput: { audio: { mimeType: "audio/pcm;rate=16000", data: bytesToBase64(bytes) } } }); }
-  send(message) { if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message)); }
+  log(text) {
+    if (typeof window === "undefined") return; // Node 測試不輸出
+    console.log(`[nami ${new Date().toISOString().slice(11, 23)} s${this.socketSeq} t${this.turnSeq}] ${text}`);
+  }
+  send(message) {
+    if (this.socket?.readyState !== WebSocket.OPEN) return;
+    const note = describeOutgoing(message);
+    if (note) this.log(`→ ${note}`);
+    this.socket.send(JSON.stringify(message));
+  }
   async handleRawMessage(socket, raw) {
     if (socket !== this.socket) return;
     try {
@@ -180,6 +231,11 @@ class GeminiLiveClient {
   }
   handleMessage(socket, message) {
     if (socket !== this.socket || this.stopped) return;
+    const audioPart = !this.audioLogged && message.serverContent?.modelTurn?.parts?.find((part) => part.inlineData?.mimeType?.startsWith("audio/"));
+    if (audioPart) this.audioLogged = true;
+    const note = describeIncoming(message, audioPart ? audioPart.inlineData.mimeType : "");
+    if (note) this.log(`← ${note}`);
+    if (message.serverContent?.turnComplete) { this.turnSeq += 1; this.audioLogged = false; }
     if (message.setupComplete) {
       this.ready = true;
       this.failures = 0;
@@ -208,10 +264,13 @@ class GeminiLiveClient {
         this.gestureUsed = false;
         this.emotionUsed = false;
         this.turnHadTool = false;
+        this.replied = false;
+        this.sendToolResponses(socket, true);
         this.bus.emit("gemini.interrupted", {});
       }
       const audioParts = content.modelTurn?.parts?.filter((part) => part.inlineData?.data && part.inlineData.mimeType?.startsWith("audio/pcm")) || [];
       const playAudio = !content.interrupted && !this.inputActive && !this.suppressAudio;
+      if (audioParts.length && !content.interrupted) this.replied = true;
       if (audioParts.length && playAudio) for (const part of audioParts) {
         this.turnHadAudio = true;
         this.responsePending = true;
@@ -231,11 +290,15 @@ class GeminiLiveClient {
         this.bus.emit("gemini.turn-complete", {});
       }
     }
-    if (message.toolCallCancellation?.ids) this.bus.emit("avatar.gesture-cancel", { ids: message.toolCallCancellation.ids });
+    if (message.toolCallCancellation?.ids) {
+      this.toolQueue = this.toolQueue.filter(([call]) => !message.toolCallCancellation.ids.includes(call?.id));
+      this.bus.emit("avatar.gesture-cancel", { ids: message.toolCallCancellation.ids });
+    }
     if (message.toolCall?.functionCalls?.length) this.handleToolCalls(socket, message.toolCall.functionCalls, Boolean(content?.interrupted));
     // Gemini 3.8 常先用一個沒有語音的回合呼叫 tool，等 toolResponse 後才在下一個回合開口；
     // 這種回合結束時不能清掉待播動作，否則動作會在語音開始前就被丟棄（仍有 8 秒逾時保護）。
     if (content?.turnComplete) {
+      this.sendToolResponses(socket);
       if (!this.responsePending) { this.gestureUsed = false; this.emotionUsed = false; }
       if (this.turnHadAudio) this.bus.emit("avatar.gesture-turn-complete", {});
       this.turnHadAudio = false;
@@ -262,7 +325,9 @@ class GeminiLiveClient {
     const text = String(this.config?.sessionContext || "").trim();
     if (!text || socket?.readyState !== 1) return false;
     try {
-      socket.send(JSON.stringify({ clientContent: { turns: [{ role: "user", parts: [{ text }] }], turnComplete: true } }));
+      const message = { clientContent: { turns: [{ role: "user", parts: [{ text }] }], turnComplete: true } };
+      this.log(`→ ${describeOutgoing(message)}`);
+      socket.send(JSON.stringify(message));
       this.initialContextSent = true;
       this.bus.emit("gemini.session-context-sent", {});
       return true;
@@ -310,22 +375,47 @@ class GeminiLiveClient {
       }
       responses.push([call, result]);
     }
-    this.sendToolResponses(socket, responses);
+    if (!responses.length) return;
+    this.toolQueue.push(...responses);
+    this.responsePending = true;
+    this.turnHadTool = true;
+    this.bus.emit("gemini.response-pending", {});
+    if (interrupted) this.sendToolResponses(socket, true);
+    else if (!this.toolTimer) {
+      this.toolTimer = setTimeout(() => { this.sendToolResponses(this.socket); this.reconnectWhenIdle(); }, TOOL_REPLY_FALLBACK_MS);
+      this.toolTimer?.unref?.();
+    }
   }
-  sendToolResponses(socket, responses) {
+  clearToolQueue() {
+    clearTimeout(this.toolTimer);
+    this.toolTimer = null;
+    this.toolQueue = [];
+    this.replied = false;
+  }
+  // 每一則非 SILENT 的 toolResponse 都會讓 gemini-4-live 再講一輪，分次回傳就會重複回應。
+  // 所以等該輪 turnComplete 後一次回傳；本次觸發已經講過話（或被打斷）就用 SILENT，不再接話。
+  sendToolResponses(socket, interrupted = false) {
+    clearTimeout(this.toolTimer);
+    this.toolTimer = null;
+    const responses = this.toolQueue;
+    const silent = interrupted || this.replied || this.inputActive;
+    this.toolQueue = [];
     if (!responses.length) return;
     if (socket !== this.socket || !this.ready || socket?.readyState !== 1) {
       this.bus.emit("gemini.error", new Error("工具結果未送出：連線未就緒或已關閉。"));
       return;
     }
-    const functionResponses = responses.map(([call, result]) => createAvatarToolResponse(call, result).toolResponse.functionResponses[0]);
+    const functionResponses = responses.map(([call, result]) => {
+      const response = createAvatarToolResponse(call, result).toolResponse.functionResponses[0];
+      return silent ? { ...response, scheduling: "SILENT" } : response; // scheduling 必須與 response 同層才有效
+    });
+    this.log(`→ ${describeOutgoing({ toolResponse: { functionResponses } })}`);
     socket.send(JSON.stringify({ toolResponse: { functionResponses } }));
-    this.responsePending = true;
-    this.turnHadTool = true;
-    this.bus.emit("gemini.response-pending", {});
+    if (silent && !this.turnHadAudio) this.responsePending = false;
   }
   handleClose(socket, event) {
     if (socket !== this.socket || this.stopped) return;
+    this.log(`close code=${event.code} reason=${event.reason || ""}`);
     this.stopKeepalive();
     this.resetSessionState();
     this.socket = null;
