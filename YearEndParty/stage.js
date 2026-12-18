@@ -213,7 +213,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       this.currentSegmentId = segment.id;
       this.ui.currentSegmentLabel.textContent = segment.label;
       // 每個環節重新連線：用全新 session 承接該環節，避免長連線與舊對話累積。
-      if (this.callActive && this.gemini.switchSegment(segment.context)) {
+      if (this.callActive && this.gemini.switchSegment(segment.context, segment.label)) {
         this.stateMachine.toThinking();
         this.peerLink.send({ type: "segment-ack", id: segment.id });
       }
@@ -285,7 +285,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       }
     }
     async endCall() {
-      this.gemini.clearNotes();
+      this.gemini.clearMemory();
       await this.abortCall();
     }
     async abortCall() {

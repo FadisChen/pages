@@ -181,7 +181,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       this.currentSegmentId = segment.id;
       this.ui.currentSegmentLabel.textContent = segment.label;
       for (const button of this.ui.rundownBar.querySelectorAll("button")) button.classList.toggle("is-active", button.dataset.segment === segment.id);
-      if (this.gemini.switchSegment(segment.context)) { this.addSystem(`環節切換（重新連線）：${segment.label}`, false); this.stateMachine.toThinking(); }
+      if (this.gemini.switchSegment(segment.context, segment.label)) { this.addSystem(`環節切換（重新連線）：${segment.label}`, false); this.stateMachine.toThinking(); }
     }
     applySettings() {
       ensureVoiceOption(this.ui.voice, this.settings.voice);
@@ -255,6 +255,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls, toFemaleVoice 
       }
     }
     async endCall() {
+      this.gemini.clearMemory();
       await this.abortCall();
       this.addSystem("通話已結束。音訊與逐字稿仍只存在此頁面記憶體中。");
     }

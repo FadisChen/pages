@@ -51,7 +51,7 @@ python3 -m http.server 4173
 
 模型固定為 `gemini-4-live`（[`host-config.js`](./host-config.js)），走 Bidi WebSocket，手動 VAD（PTT）、表情／動作工具與逐字稿設定沿用。
 
-- **每個環節重新連線**：operator 按下 Rundown 環節按鈕時，stage 以 `GeminiLiveClient.switchSegment()` 乾淨結束目前連線，建立全新 session（不續傳舊對話、重置 resumption handle），連上後先把環境資訊當成歷史送出，再送該環節的 `context` 讓 Nami 開口。重連期間 PTT 暫停，連上後恢復。環節仍由工作人員手動切換，不依時間表自動切換。尚未開始對話時按環節按鈕只會更新目前環節，不會連線。
+- **每個環節重新連線**：operator 按下 Rundown 環節按鈕時，stage 以 `GeminiLiveClient.switchSegment()` 乾淨結束目前連線，建立全新 session（不續傳舊對話、重置 resumption handle），連上後先把環境資訊與本場紀錄（進行過的環節、送過的備註，有長度上限；手動結束對話或重新整理才清空）當成歷史送出，再送該環節的 `context` 讓 Nami 開口。重連期間 PTT 暫停，連上後恢復。環節仍由工作人員手動切換，不依時間表自動切換。尚未開始對話時按環節按鈕只會更新目前環節，不會連線。
 - **閒置 keepalive**：Bidi 連線 120 秒沒有任何 client 訊息會被伺服器以 1008 關閉（實測在 02:00 發生）。閒置且超過 55 秒沒送訊息時，送一則不觸發回覆的空 `clientContent`；若仍被閒置關閉，會立即重連且不計入 3 次失敗上限。
 - **聲音選擇**：只提供女聲。預設選單是 13 種 Voices API 標示為 female 的聲音（預設 `aoede`）；「載入清單」用目前填的 API key 呼叫 `GET /v1beta/voices?type=prebuilt`，只列其中的女聲（約 1,100 種），先選語言再挑聲音，下次連線生效。
 - **角色模型**：固定使用 `shamini`。

@@ -11,6 +11,10 @@ const AUDIO_OUTPUT_RATE = 24000;
 // 這些空回合會併入下一輪，因此只在真的需要時送；55 秒也讓被節流成每分鐘一次的背景分頁來得及。
 const KEEPALIVE_CHECK_MS = 10000;
 const KEEPALIVE_IDLE_MS = 55000;
+// 環節重連會丟掉舊對話，這裡保留精簡紀錄給新 session 當記憶；上限避免塞爆 context window。
+const HISTORY_MAX_ENTRIES = 30;
+const HISTORY_ENTRY_CHARS = 500;
+const HISTORY_TOTAL_CHARS = 3000;
 const TOOL_REPLY_FALLBACK_MS = 2000; // toolCall 晚於 turnComplete 時的保底回傳
 // 除錯 log：DevTools console 以「[nami」過濾。s＝第幾條 WebSocket、t＝該 socket 第幾輪。不記錄音訊內容與 API key。
 function describeOutgoing(message) {
@@ -69,6 +73,7 @@ class GeminiLiveClient {
     this.audioLogged = false;
     this.lastSentAt = 0;
     this.pendingNotes = []; // 尚未送進 Gemini 的現場備註；跨重連與重啟保留
+    this.history = []; // { type: "segment"|"note", text }
     bus.on("audio.drained", () => { this.playbackPending = false; this.flushNotes(); this.reconnectWhenIdle(); });
   }
   start(config) {
@@ -106,7 +111,7 @@ class GeminiLiveClient {
   }
   isConnected() { return this.ready && this.socket?.readyState === WebSocket.OPEN; }
   // 活動環節切換：乾淨結束目前連線，用全新 session 重新連線（不續傳舊對話），連上後送出該環節提示。
-  switchSegment(segmentContext) {
+  switchSegment(segmentContext, label = "") {
     const text = String(segmentContext || "").trim();
     if (!this.config || this.stopped || !text) return false;
     this.stopKeepalive();
@@ -121,6 +126,7 @@ class GeminiLiveClient {
     this.failures = 0;
     this.suppressAudio = false;
     this.pendingSegmentContext = text;
+    this.remember("segment", label || text);
     this.bus.emit("gemini.connection-lost", {});
     this.connect(false);
     return true;
@@ -221,11 +227,25 @@ class GeminiLiveClient {
   sendNote(text) {
     const note = String(text || "").trim();
     if (!note || this.stopped) return "rejected";
+    this.remember("note", note);
     if (this.sendText(note)) return "sent";
     this.pendingNotes.push(note);
     return "queued";
   }
-  clearNotes() { this.pendingNotes = []; }
+  remember(type, text) {
+    this.history.push({ type, text: String(text).slice(0, HISTORY_ENTRY_CHARS) });
+    if (this.history.length > HISTORY_MAX_ENTRIES) this.history.shift();
+  }
+  clearMemory() { this.pendingNotes = []; this.history = []; }
+  recap() {
+    let entries = [...this.history];
+    // 這次開場就會送出的環節與備註不算「先前紀錄」。
+    if (this.pendingSegmentContext) entries.splice(entries.map((entry) => entry.type).lastIndexOf("segment"), 1);
+    entries = entries.filter((entry) => !(entry.type === "note" && this.pendingNotes.some((note) => note.startsWith(entry.text))));
+    const lines = entries.map((entry) => `- ${entry.type === "segment" ? "進行過環節" : "現場備註"}：${entry.text}`);
+    while (lines.join("\n").length > HISTORY_TOTAL_CHARS) lines.shift();
+    return lines.length ? ["【本場活動先前紀錄，僅供記憶，不要主動複述或回應】", ...lines].join("\n") : "";
+  }
   flushNotes() {
     if (!this.pendingNotes.length || this.pendingSegmentContext || this.responsePending || this.playbackPending) return;
     if (this.sendText(this.pendingNotes.join("\n"))) this.pendingNotes = [];
@@ -346,7 +366,7 @@ class GeminiLiveClient {
   }
   sendInitialContext(socket) {
     if (this.initialContextSent) return true;
-    const text = String(this.config?.sessionContext || "").trim();
+    const text = [String(this.config?.sessionContext || "").trim(), this.recap()].filter(Boolean).join("\n\n");
     if (!text || socket?.readyState !== 1) return false;
     try {
       const message = { clientContent: { turns: [{ role: "user", parts: [{ text }] }], turnComplete: true } };

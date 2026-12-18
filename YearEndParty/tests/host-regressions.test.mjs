@@ -706,3 +706,27 @@ test("keepalive stays quiet while a reply is pending or something was sent recen
   assert.equal(sent.length, 1);
   client.stopKeepalive();
 });
+
+test("a new segment session recalls earlier segments and notes without repeating the opening", () => {
+  const f = fixture("stage.js");
+  f.client.connect = () => {};
+  f.client.config.sessionContext = "環境資訊";
+  const open = () => {
+    const before = f.sent.length;
+    const next = { readyState: 1, send: raw => f.sent.push(JSON.parse(raw)), close() {} };
+    f.client.socket = next;
+    f.client.handleMessage(next, { setupComplete: {} });
+    return f.sent.slice(before).map(x => x.clientContent.turns[0].parts[0].text);
+  };
+  f.client.switchSegment("[環節切換] 抽獎", "抽獎");
+  assert.deepEqual(open(), ["環境資訊", "[環節切換] 抽獎"]);
+  f.client.sendNote("得獎者：小明");
+  f.client.switchSegment("[環節切換] 尾聲", "尾聲");
+  const [context, opening] = open();
+  assert.match(context, /進行過環節：抽獎\n- 現場備註：得獎者：小明/);
+  assert.doesNotMatch(context, /尾聲/);
+  assert.equal(opening, "[環節切換] 尾聲");
+  f.client.clearMemory();
+  assert.equal(f.client.recap(), "");
+  f.client.disconnect(false);
+});
