@@ -1,5 +1,5 @@
 import { OperatorTools } from "./operator-tools.js";
-import { createPeer, turnServers, decodeTurn, candidateTypes } from "./webrtc-link.js";
+import { createPeer, turnServers, decodeTurn, candidateTypes, newToken, PAIR_TIMEOUT_MS } from "./webrtc-link.js";
 import { MicrophoneInput } from "./microphone.js";
 import { mergePartial, normalizeTranscript } from "./transcript.js";
 import { normalizeShowConfig } from "./show-config.js";
@@ -71,7 +71,7 @@ import { normalizeShowConfig } from "./show-config.js";
       this.countdownTimer = setInterval(() => { seconds -= 1; render(); if (seconds <= 0) clearInterval(this.countdownTimer); }, 1000);
     }
     bindEvents() {
-      this.ui.connectForm.addEventListener("submit", (event) => { event.preventDefault(); this.retries = 0; this.connect(); });
+      this.ui.connectForm.addEventListener("submit", (event) => { event.preventDefault(); this.retries = 0; this.lockedTries = 0; this.connect(); });
       this.ui.restartButton.addEventListener("click", () => { if (this.dataConn?.open) this.dataConn.send({ type: "restart" }); });
       this.ui.disconnectButton.addEventListener("click", () => this.teardown("已離線，隨時可以重新連線。"));
       this.ui.stopButton.addEventListener("click", () => { if (this.dataConn?.open) this.dataConn.send({ type: "stop" }); });
@@ -121,7 +121,7 @@ import { normalizeShowConfig } from "./show-config.js";
           if (token !== this.connectToken || this.paired) return;
           this.diagnose();
           this.teardown("配對逾時，請確認兩端網路與版本。", { retry: true });
-        }, 15000);
+        }, PAIR_TIMEOUT_MS);
         if (!this.peer) this.peer = createPeer(undefined, turnServers(this.turn));
         await this.waitForPeerOpen();
         if (token !== this.connectToken) return;
@@ -129,7 +129,7 @@ import { normalizeShowConfig } from "./show-config.js";
         const storageKey = "nami.operator." + roomCode;
         if (this.tokenRoom !== roomCode) {
           this.tokenRoom = roomCode;
-          this.ownerToken = crypto.randomUUID();
+          this.ownerToken = newToken();
           try {
             this.ownerToken = sessionStorage.getItem(storageKey) || this.ownerToken;
             sessionStorage.setItem(storageKey, this.ownerToken);
@@ -143,12 +143,19 @@ import { normalizeShowConfig } from "./show-config.js";
           if (data?.type === "pair-rejected") {
             try { sessionStorage.removeItem(storageKey); } catch {}
             this.tokenRoom = "";
-            this.teardown("配對已解除或由其他手機控制，請在投影端確認配對。");
+            if (data.reason === "released") { this.teardown("投影端已解除這支手機的配對，需要時再按「連線」即可。"); return; }
+            // 被拒多半是投影端還沒發現舊分頁已關閉；稍等後自動再試幾次，不必手動重按。
+            const tries = (this.lockedTries || 0) + 1;
+            const auto = tries <= 3;
+            this.teardown("目前有另一支手機正在控制投影端" + (auto ? "，10 秒後自動再試。" : "；請先在投影端按「解除手機配對」，或關掉那支手機的遙控頁。"));
+            this.lockedTries = auto ? tries : 0;
+            if (auto) { this.cancelRetry.hidden = false; this.retryTimer = setTimeout(() => this.connect(), 10000); }
             return;
           }
           if (data?.type === "pair-ok") {
             clearTimeout(this.pairTimer);
             this.paired = true;
+            this.lockedTries = 0;
             this.reconnectRoom = roomCode;
             this.retries = 0;
             this.setConnected(true);

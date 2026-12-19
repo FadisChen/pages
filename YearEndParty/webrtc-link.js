@@ -17,6 +17,13 @@ import { DEFAULT_SHOW_CONFIG } from "./show-config.js";
 
 const ROOM_PREFIX = "yep-";
 
+// 配對等待時間：手機與投影端不在同一台機器時，ICE（尤其是 mDNS / STUN 打洞）可能要 20 秒以上，
+// 太短會在連線快建好時被砍掉、重試又從頭開始，造成永遠連不上。
+const PAIR_TIMEOUT_MS = 45000;
+// 投影端只在「目前的手機最近還有訊息往來」時才拒絕其他手機；遙控端每秒 ping 一次，
+// 超過這個時間沒動靜（關分頁、斷網、切到背景）就允許換手。
+const OWNER_IDLE_MS = 8000;
+
 const ICE_SERVERS = [
   { urls: "stun:stun.l.google.com:19302" },
   { urls: "stun:stun1.l.google.com:19302" },
@@ -47,8 +54,17 @@ const SEGMENTS = DEFAULT_SHOW_CONFIG.segments;
 
 export const BACKUPS = Object.freeze({ applause: "掌聲鼓勵", wait: "稍候一下", meal: "繼續用餐", draw: "抽獎準備", handover: "真人接手" });
 
+// 舊版 iOS Safari（< 15.4）沒有 crypto.randomUUID，缺了會讓連線按鈕直接失敗。
+function newToken() {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
 function randomRoomCode() {
-  const random = crypto.randomUUID().slice(0, 8);
+  const random = newToken().slice(0, 8);
   return `${ROOM_PREFIX}${random}`;
 }
 
@@ -87,4 +103,4 @@ function createPeer(id, extraIceServers = []) {
   return new Peer(id, { config: { iceServers: [...ICE_SERVERS, ...extraIceServers] }, debug: 1 });
 }
 
-export { ROOM_PREFIX, ICE_SERVERS, SEGMENTS, randomRoomCode, createPeer, turnServers, encodeTurn, decodeTurn, candidateTypes };
+export { ROOM_PREFIX, PAIR_TIMEOUT_MS, OWNER_IDLE_MS, newToken, ICE_SERVERS, SEGMENTS, randomRoomCode, createPeer, turnServers, encodeTurn, decodeTurn, candidateTypes };

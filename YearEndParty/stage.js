@@ -6,7 +6,7 @@ import { EMOTIONS, STATES, STATE_LABELS, EventBus, AvatarStateMachine, LipSyncEn
 import { LunaAvatarController } from "./luna-avatar-controller.js";
 import { collectSessionContext } from "./session-context.js";
 import { loadClip, LINES } from "./backup-clips.js";
-import { BACKUPS, randomRoomCode, createPeer, turnServers, encodeTurn } from "./webrtc-link.js";
+import { BACKUPS, randomRoomCode, createPeer, turnServers, encodeTurn, PAIR_TIMEOUT_MS, OWNER_IDLE_MS } from "./webrtc-link.js";
 import { DEFAULT_SHOW_CONFIG, loadShowConfig, resolveSegment } from "./show-config.js";
 import { readSettings, storeSettings } from "./host-settings.js";
 
@@ -36,7 +36,9 @@ import { readSettings, storeSettings } from "./host-settings.js";
       this.roomCode = "";
       this.dataConn = null;
       this.savedRoom = "";
-      try { this.owner = sessionStorage.getItem(ROOM_KEY + ".owner"); } catch { this.owner = null; }
+      // 配對鎖只存在記憶體：投影端重新整理就開放任何手機重新配對。
+      this.owner = null;
+      this.lastSeen = 0;
       this.roomRetries = 0;
       this.closing = false;
     }
@@ -85,32 +87,33 @@ import { readSettings, storeSettings } from "./host-settings.js";
     unpair() {
       const conn = this.dataConn;
       this.dataConn = null;
-      this.revoked = this.owner;
       this.owner = null;
-      try { sessionStorage.removeItem(ROOM_KEY + ".owner"); } catch {}
       if (conn?.open) conn.send({ type: "pair-rejected", reason: "released" });
       if (conn) setTimeout(() => conn.close(), 500);
       this.bus.emit("peerlink.disconnected", {});
     }
     attachDataConnection(conn) {
       const token = conn.metadata?.token;
-      const timer = setTimeout(() => { if (!conn.open) conn.close(); }, 15000);
+      const timer = setTimeout(() => { if (!conn.open) conn.close(); }, PAIR_TIMEOUT_MS);
       conn.on("open", () => {
         clearTimeout(timer);
-        if (typeof token !== "string" || token.length !== 36 || token === this.revoked || (this.owner && token !== this.owner)) {
+        // 只有「目前手機仍連著且最近有訊息」時才拒絕別支手機；斷線或閒置後一律允許換手，
+        // 避免手機換分頁、換瀏覽器或解除配對後就再也連不上。
+        const ownerActive = this.dataConn?.open && Date.now() - this.lastSeen < OWNER_IDLE_MS;
+        if (typeof token !== "string" || !token || (this.owner && token !== this.owner && ownerActive)) {
           conn.send({ type: "pair-rejected", reason: "locked" });
           setTimeout(() => conn.close(), 500);
           return;
         }
         this.owner = token;
-        try { sessionStorage.setItem(ROOM_KEY + ".owner", token); } catch {}
+        this.lastSeen = Date.now();
         const previous = this.dataConn;
         this.dataConn = conn;
         if (previous) { previous.close(); this.bus.emit("peerlink.disconnected", {}); }
         conn.send({ type: "pair-ok" });
         this.bus.emit("peerlink.connected", {});
       });
-      conn.on("data", (data) => { if (this.dataConn === conn) this.bus.emit("peerlink.data", data); });
+      conn.on("data", (data) => { if (this.dataConn !== conn) return; this.lastSeen = Date.now(); this.bus.emit("peerlink.data", data); });
       conn.on("close", () => { if (this.dataConn !== conn) return; this.dataConn = null; this.bus.emit("peerlink.disconnected", {}); });
       conn.on("error", (error) => this.bus.emit("peerlink.error", error instanceof Error ? error : new Error(String(error?.message || error))));
     }

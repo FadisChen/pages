@@ -730,6 +730,36 @@ test("only an open channel with the owner's token can replace the remote", t => 
   assert.equal(replacement.last.type, "pair-ok");
 });
 
+test("pairing lock releases when the owner phone disconnects or goes idle", t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { PeerLink, EventBus } = loadPage("stage.js", { setTimeout, clearTimeout, Date });
+  const link = new PeerLink(new EventBus());
+  function channel(token) {
+    const handlers = {};
+    const conn = { metadata: { token }, on: (name, cb) => handlers[name] = cb,
+      send(data) { this.last = data; }, close() { this.open = false; handlers.close?.(); },
+      openNow() { this.open = true; handlers.open(); }, data(d) { handlers.data(d); } };
+    link.attachDataConnection(conn);
+    return conn;
+  }
+  const first = channel(crypto.randomUUID());
+  first.openNow();
+  first.close(); // phone closed the tab / lost network
+  const second = channel(crypto.randomUUID()); // new tab or browser rescans the QR
+  second.openNow();
+  assert.equal(second.last.type, "pair-ok");
+  t.mock.timers.tick(5000);
+  second.data({ type: "ping" });
+  const blocked = channel(crypto.randomUUID());
+  blocked.openNow();
+  assert.equal(blocked.last.type, "pair-rejected");
+  t.mock.timers.tick(25000); // owner silent (zombie connection)
+  const third = channel(crypto.randomUUID());
+  third.openNow();
+  assert.equal(third.last.type, "pair-ok");
+  assert.equal(link.dataConn, third);
+});
+
 test("five taps produce one segment only after successful setup and end resets it", async () => {
   const f = fixture("stage.js");
   let connections = 0;
