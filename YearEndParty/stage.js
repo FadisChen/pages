@@ -6,7 +6,7 @@ import { EMOTIONS, STATES, STATE_LABELS, EventBus, AvatarStateMachine, LipSyncEn
 import { LunaAvatarController } from "./luna-avatar-controller.js";
 import { collectSessionContext } from "./session-context.js";
 import { loadClip, LINES } from "./backup-clips.js";
-import { BACKUPS, randomRoomCode, createPeer, turnServers, encodeTurn, PAIR_TIMEOUT_MS, OWNER_IDLE_MS } from "./webrtc-link.js";
+import { BACKUPS, randomRoomCode, createPeer, turnServers, encodeTurn } from "./webrtc-link.js";
 import { DEFAULT_SHOW_CONFIG, loadShowConfig, resolveSegment } from "./show-config.js";
 import { readSettings, storeSettings } from "./host-settings.js";
 
@@ -36,9 +36,6 @@ import { readSettings, storeSettings } from "./host-settings.js";
       this.roomCode = "";
       this.dataConn = null;
       this.savedRoom = "";
-      // 配對鎖只存在記憶體：投影端重新整理就開放任何手機重新配對。
-      this.owner = null;
-      this.lastSeen = 0;
       this.roomRetries = 0;
       this.closing = false;
     }
@@ -84,36 +81,18 @@ import { readSettings, storeSettings } from "./host-settings.js";
       });
       peer.on("disconnected", () => { if (this.closing) return; this.bus.emit("peerlink.status", { status: "reconnecting" }); if (!peer.destroyed) peer.reconnect(); });
     }
-    unpair() {
-      const conn = this.dataConn;
-      this.dataConn = null;
-      this.owner = null;
-      if (conn?.open) conn.send({ type: "pair-rejected", reason: "released" });
-      if (conn) setTimeout(() => conn.close(), 500);
-      this.bus.emit("peerlink.disconnected", {});
-    }
     attachDataConnection(conn) {
-      const token = conn.metadata?.token;
-      const timer = setTimeout(() => { if (!conn.open) conn.close(); }, PAIR_TIMEOUT_MS);
-      conn.on("open", () => {
-        clearTimeout(timer);
-        // 只有「目前手機仍連著且最近有訊息」時才拒絕別支手機；斷線或閒置後一律允許換手，
-        // 避免手機換分頁、換瀏覽器或解除配對後就再也連不上。
-        const ownerActive = this.dataConn?.open && Date.now() - this.lastSeen < OWNER_IDLE_MS;
-        if (typeof token !== "string" || !token || (this.owner && token !== this.owner && ownerActive)) {
-          conn.send({ type: "pair-rejected", reason: "locked" });
-          setTimeout(() => conn.close(), 500);
-          return;
-        }
-        this.owner = token;
-        this.lastSeen = Date.now();
-        const previous = this.dataConn;
-        this.dataConn = conn;
-        if (previous) { previous.close(); this.bus.emit("peerlink.disconnected", {}); }
-        conn.send({ type: "pair-ok" });
-        this.bus.emit("peerlink.connected", {});
-      });
-      conn.on("data", (data) => { if (this.dataConn !== conn) return; this.lastSeen = Date.now(); this.bus.emit("peerlink.data", data); });
+      // 不做配對鎖：最新連上的手機直接接手，舊連線關閉（與加入「解除手機配對」前相同）。
+      const previous = this.dataConn;
+      this.dataConn = conn;
+      if (previous) {
+        // 先告訴舊頁「已被接手」，它就不會自動重連回來把新手機踢掉（避免兩頁互搶、反覆斷線）。
+        try { if (previous.open) previous.send({ type: "replaced" }); } catch (_) {}
+        setTimeout(() => previous.close(), 300);
+        this.bus.emit("peerlink.disconnected", {});
+      }
+      conn.on("open", () => { if (this.dataConn === conn) this.bus.emit("peerlink.connected", {}); });
+      conn.on("data", (data) => { if (this.dataConn === conn) this.bus.emit("peerlink.data", data); });
       conn.on("close", () => { if (this.dataConn !== conn) return; this.dataConn = null; this.bus.emit("peerlink.disconnected", {}); });
       conn.on("error", (error) => this.bus.emit("peerlink.error", error instanceof Error ? error : new Error(String(error?.message || error))));
     }
@@ -153,11 +132,6 @@ import { readSettings, storeSettings } from "./host-settings.js";
       this.hasEverPaired = false;
       this.setupBackup();
       this.setupDirect();
-      document.getElementById("unpair").onclick = () => {
-        if (!confirm("解除手機配對並開放其他手機連線？")) return;
-        this.peerLink.unpair();
-        this.setPairPanelVisible(true);
-      };
       this.lastFrame = performance.now();
       this.fps = 60;
       this.pipWindow = null;

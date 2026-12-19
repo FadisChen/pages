@@ -523,10 +523,10 @@ sequenceDiagram
     Note over S,O: 透過 STUN 完成 NAT 穿透
     S-->>O: 雙方 DataConnection "open"
     S->>S: 核對分頁配對憑證
-    S-->>O: pair-ok 或 pair-rejected
+    S-->>O: DataConnection open
     Note over S,O: 之後全部走 P2P DataChannel，不再經過 Broker
         </pre>
-        <figcaption>同一分頁保留配對憑證。手機等到 pair-ok 才顯示控制台。配對遭拒請先在投影端確認原手機。</figcaption>
+        <figcaption>資料通道打開即顯示控制台；最後連上的遙控頁接手，舊頁收到 replaced 後停止自動重連。</figcaption>
       </figure>
 
       <h3><span class="n">2.2</span>為什麼音訊也走 DataChannel，不開 MediaStream</h3>
@@ -575,7 +575,7 @@ sequenceDiagram
             <tr><td><span class="tag stage">stage → operator</span></td><td><code>segment-ack</code></td><td><code>{id,status}</code></td><td>switching / sent / failed</td></tr>
             <tr><td>雙向</td><td>ping / pong</td><td>at</td><td>檢查往返延遲與救場語音</td></tr>
             <tr><td>手機 → 投影</td><td>play-backup</td><td>id</td><td>播放救場語音</td></tr>
-            <tr><td>投影 → 手機</td><td>pair-ok / pair-rejected / show-ended</td><td>依事件</td><td>配對結果與手動結束</td></tr>
+            <tr><td>投影 → 手機</td><td>replaced / show-ended</td><td>依事件</td><td>被其他遙控頁接手與手動結束</td></tr>
             <tr><td><span class="tag stage">stage → operator</span></td><td><code>notice</code></td><td><code>{text}</code></td><td>顯示給工作人員的提示</td></tr>
             <tr><td><span class="tag">operator → stage</span></td><td><code>restart</code></td><td>–</td><td>通話失敗結束後重新開始</td></tr>
             <tr><td><span class="tag">operator → stage</span></td><td><code>stop</code></td><td>–</td><td>停止目前語音</td></tr>
@@ -826,7 +826,7 @@ stateDiagram-v2
 
     <section id="s13">
       <div class="sec-head"><span class="sec-num">13</span><h2>故障排除</h2></div>
-      <p>手機無法連線時先看手機上的診斷訊息，再核對版本、房號和配對鎖。語音異常時立即停止。Gemini 無法恢復時使用試聽過的救場語音，必要時由真人接手。</p>
+      <p>手機無法連線時先看手機上的診斷訊息，再核對版本和房號。語音異常時立即停止。Gemini 無法恢復時使用試聽過的救場語音，必要時由真人接手。</p>
     </section>
     <p><a href="./OPERATION_GUIDE.md">操作手冊</a> · <a href="./TEST_PLAN.md">驗收清單</a> · <a href="#s2">訊息規格</a></p>
   </main>

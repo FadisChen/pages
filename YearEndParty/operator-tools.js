@@ -63,10 +63,8 @@ export class OperatorTools {
   tick() {
     const app = this.app;
     if (!app.paired || !app.dataConn?.open) return;
-    if (Date.now() - this.lastPong > 15000) {
-      app.teardown("投影端回應逾時。", { retry: true });
-      return;
-    }
+    // 不因 pong 逾時主動斷線：手機切背景或螢幕變暗時計時器會被節流，誤判會造成反覆重連。
+    // 真正斷線交給 WebRTC 的 close/error 事件處理。
     this.ping();
     this.timing();
   }

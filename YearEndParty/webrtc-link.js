@@ -17,12 +17,6 @@ import { DEFAULT_SHOW_CONFIG } from "./show-config.js";
 
 const ROOM_PREFIX = "yep-";
 
-// 配對等待時間：手機與投影端不在同一台機器時，ICE（尤其是 mDNS / STUN 打洞）可能要 20 秒以上，
-// 太短會在連線快建好時被砍掉、重試又從頭開始，造成永遠連不上。
-const PAIR_TIMEOUT_MS = 45000;
-// 投影端只在「目前的手機最近還有訊息往來」時才拒絕其他手機；遙控端每秒 ping 一次，
-// 超過這個時間沒動靜（關分頁、斷網、切到背景）就允許換手。
-const OWNER_IDLE_MS = 8000;
 
 const ICE_SERVERS = [
   { urls: "stun:stun.l.google.com:19302" },
@@ -103,4 +97,4 @@ function createPeer(id, extraIceServers = []) {
   return new Peer(id, { config: { iceServers: [...ICE_SERVERS, ...extraIceServers] }, debug: 1 });
 }
 
-export { ROOM_PREFIX, PAIR_TIMEOUT_MS, OWNER_IDLE_MS, newToken, ICE_SERVERS, SEGMENTS, randomRoomCode, createPeer, turnServers, encodeTurn, decodeTurn, candidateTypes };
+export { ROOM_PREFIX, newToken, ICE_SERVERS, SEGMENTS, randomRoomCode, createPeer, turnServers, encodeTurn, decodeTurn, candidateTypes };

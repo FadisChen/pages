@@ -698,66 +698,29 @@ test("legacy quickNotes in a config are ignored", () => {
   assert.equal("quickNotes" in shared.normalizeShowConfig({ schemaVersion: 1, segments, quickNotes: [{ label: "x" }] }), false);
 });
 
-test("only an open channel with the owner's token can replace the remote", t => {
+test("the newest phone connection replaces the previous one without a pairing lock", t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { PeerLink, EventBus } = loadPage("stage.js", { setTimeout, clearTimeout });
   const link = new PeerLink(new EventBus());
-  function channel(token) {
+  function channel() {
     const handlers = {};
-    const conn = { metadata: { token }, on: (name, cb) => handlers[name] = cb,
-      send(data) { this.last = data; }, close() { this.closed = true; handlers.close(); },
-      openNow() { this.open = true; handlers.open(); } };
+    const conn = { on: (name, cb) => handlers[name] = cb, send(data) { this.last = data; },
+      close() { this.open = false; this.closed = true; handlers.close?.(); }, openNow() { this.open = true; handlers.open(); } };
     link.attachDataConnection(conn);
     return conn;
   }
-  const owner = crypto.randomUUID();
-  const first = channel(owner);
+  const first = channel();
   first.openNow();
-  const other = channel(crypto.randomUUID());
   assert.equal(link.dataConn, first);
-  other.openNow();
-  assert.equal(other.last.type, "pair-rejected");
-  assert.equal(link.dataConn, first);
-  const again = channel(owner);
-  assert.equal(first.closed, undefined);
-  again.openNow();
-  assert.ok(first.closed);
-  assert.equal(link.dataConn, again);
-  link.unpair();
-  assert.equal(link.dataConn, null);
-  const replacement = channel(crypto.randomUUID());
-  replacement.openNow();
-  assert.equal(replacement.last.type, "pair-ok");
-});
-
-test("pairing lock releases when the owner phone disconnects or goes idle", t => {
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-  const { PeerLink, EventBus } = loadPage("stage.js", { setTimeout, clearTimeout, Date });
-  const link = new PeerLink(new EventBus());
-  function channel(token) {
-    const handlers = {};
-    const conn = { metadata: { token }, on: (name, cb) => handlers[name] = cb,
-      send(data) { this.last = data; }, close() { this.open = false; handlers.close?.(); },
-      openNow() { this.open = true; handlers.open(); }, data(d) { handlers.data(d); } };
-    link.attachDataConnection(conn);
-    return conn;
-  }
-  const first = channel(crypto.randomUUID());
-  first.openNow();
-  first.close(); // phone closed the tab / lost network
-  const second = channel(crypto.randomUUID()); // new tab or browser rescans the QR
+  const second = channel(); // another tab / phone rescans the QR
+  assert.equal(first.last.type, "replaced", "old page is told not to auto-reconnect");
   second.openNow();
-  assert.equal(second.last.type, "pair-ok");
-  t.mock.timers.tick(5000);
-  second.data({ type: "ping" });
-  const blocked = channel(crypto.randomUUID());
-  blocked.openNow();
-  assert.equal(blocked.last.type, "pair-rejected");
-  t.mock.timers.tick(25000); // owner silent (zombie connection)
-  const third = channel(crypto.randomUUID());
-  third.openNow();
-  assert.equal(third.last.type, "pair-ok");
-  assert.equal(link.dataConn, third);
+  t.mock.timers.tick(300);
+  assert.ok(first.closed);
+  assert.equal(link.dataConn, second);
+  assert.equal(second.last, undefined, "no pair-rejected / pair-ok handshake");
+  second.close();
+  assert.equal(link.dataConn, null);
 });
 
 test("five taps produce one segment only after successful setup and end resets it", async () => {

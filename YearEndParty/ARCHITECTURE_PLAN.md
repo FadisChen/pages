@@ -21,7 +21,7 @@ sequenceDiagram
     participant S as 投影端
     participant G as Gemini Live
     O->>S: 配對憑證
-    S-->>O: pair-ok 與目前流程
+    S-->>O: DataConnection open 與目前流程
     O->>S: segment
     S-->>O: switching
     S->>G: 新 session 與 setup
