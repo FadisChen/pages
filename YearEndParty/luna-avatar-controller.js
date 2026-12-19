@@ -1,5 +1,5 @@
 import { AVATAR_EMOTIONS, AVATAR_EMOTION_HOLD_SECONDS } from "./avatar-emotions.js";
-import { LipLevel, LunaGeometry, LunaLayers, LunaMesh, LunaMotion, lipShape, OWN_TALK, selectFace, selectMouth } from "./luna-motion.js";
+import { LipLevel, LunaGeometry, LunaLayers, LunaMesh, LunaMotion, lipShape, mouthLimit, OWN_TALK, selectFace, selectMouth } from "./luna-motion.js";
 import { AvatarGesturePlayer } from "./avatar-gestures.js";
 
 const DEFAULT_STATE = "idle";
@@ -151,7 +151,7 @@ export class LunaAvatarController {
     // Only a calm, silent, neutral face looks around.
     const idleGaze = !this.reducedMotion && !isSpeaking && !listening && face === "neutral" &&
       (this.state === "idle" || this.state === "listening");
-    this.layers.step(dt, face, this.mouthShape, this.motion.gazeDir(idleGaze));
+    this.layers.step(dt, face, Math.min(this.mouthShape, mouthLimit(face)), this.motion.gazeDir(idleGaze));
     this.blink = this.reducedMotion ? 0 : this.motion.blinkAmount;
     this.compose();
     this.render();

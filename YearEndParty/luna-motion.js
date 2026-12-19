@@ -267,11 +267,16 @@ export function selectFace({ emotion, shy, searching, listening, speaking }) {
 
 const MOUTH_SIZES = ["small", "mid", "large"];
 
+/** The widest lip shape a face opens to: the large smile reads as a laugh, not Luna's soft smile. */
+export function mouthLimit(face) {
+  return face === "amused" ? 2 : 3;
+}
+
 // The wide smiles share one closed mouth, so they share its speech frames; surprised keeps its round one.
 export function selectMouth(face, shape) {
   if (!shape) return null;
   const prefix = face === "surprised" ? face : OWN_TALK.includes(face) ? "smile" : "mouth";
-  return `${prefix}_${MOUTH_SIZES[shape - 1]}`;
+  return `${prefix}_${MOUTH_SIZES[Math.min(shape, mouthLimit(face)) - 1]}`;
 }
 
 const SHAPE_UP = [0.12, 0.35, 0.65];

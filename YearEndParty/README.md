@@ -83,7 +83,7 @@ GEMINI_API_KEY=... node generate-backups.mjs
 - **閒置 keepalive**：Bidi 連線 120 秒沒有任何 client 訊息會被伺服器以 1008 關閉（實測在 02:00 發生）。閒置且超過 55 秒沒送訊息時，送一則不觸發回覆的空 `clientContent`；若仍被閒置關閉，會立即重連且不計入 3 次失敗上限。
 - **聲音**：固定 `zephyr`（[`host-config.js`](./host-config.js) 的 `LIVE_VOICE`），設定頁不提供選擇。
 - **幕後指令**：system prompt 要求 Luna 把語音／文字指令直接變成對來賓說的主持詞，不回答或確認指令。
-- **角色模型**：載入 Luna 的 33 張 WebP，支援 11 種表情。WebGL 負責頭部和呼吸動畫，Canvas 2D 備援保留表情及嘴型。
+- **角色模型**：載入 Luna 的 32 張 WebP，支援 11 種表情。WebGL 負責頭部和呼吸動畫，Canvas 2D 備援保留表情及嘴型。
 - **Tool 回覆**：gemini-4-live 每收到一則非 `SILENT` 的 `toolResponse` 就會再講一輪，所以 tool 結果會等該輪 `turnComplete` 後一次回傳，已經講過話時帶 `scheduling: "SILENT"`（與 `response` 同層才有效）。
 - **除錯 log**：DevTools console 以 `[luna` 過濾，可看到每條連線（`s`）、每輪（`t`）的送出與接收事件，不含 API key 與音訊。
 - 免費層 API key 的輸入輸出會被 Google 用來改進產品，且尾牙的人名與公司情境會送出；正式場建議使用付費層。

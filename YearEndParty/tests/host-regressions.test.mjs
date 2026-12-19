@@ -828,7 +828,7 @@ function makeAvatar(bus) {
 
 test("Luna has all 33 images for the 11 supported emotions", () => {
   assert.equal(emotions.AVATAR_EMOTIONS.length, 11);
-  assert.equal(new Set(LUNA_SPRITE_KEYS).size, 33);
+  assert.equal(new Set(LUNA_SPRITE_KEYS).size, 32);
   for (const key of LUNA_SPRITE_KEYS) {
     assert.equal(readFileSync(new URL("avatars/luna/" + key + ".webp", root)).toString("ascii", 8, 12), "WEBP");
   }
