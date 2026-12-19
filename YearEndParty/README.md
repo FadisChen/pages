@@ -6,7 +6,7 @@
 
 - [現場操作手冊](./OPERATION_GUIDE.md) · [測試與彩排](./TEST_PLAN.md) · [圖解技術手冊](./nami-handbook.html)
 - [通訊規格](./nami-handbook.html#s2) · [活動設定與編輯規劃](./EditorPlan.md)
-- ✅ 已實作配對鎖、重連倒數、循序備註與收據、上下環節、計時提示、名單預覽、手機防休眠請求、設備狀態與 Gemini TTS 快取播放。
+- ✅ 已實作配對鎖、重連倒數、上下環節、計時提示、手機防休眠請求、設備狀態與 Live 聲音預錄的救場語音。
 - 🟡 正式上場仍須在實際網路、音響及兩台裝置上驗收。自動抽獎、背景音樂與獨立編輯器仍在規劃中。
 
 ## 三個入口
@@ -14,7 +14,7 @@
 | 檔案 | 給誰用 | 做什麼 |
 | --- | --- | --- |
 | `stage.html` | 投影端筆電（接投影機＋會場音響） | 只顯示 Luna Avatar、連線 Gemini Live、播放語音。沒有任何控制項、沒有字幕——投影出去的畫面很乾淨。 |
-| `operator.html` | 工作人員手機 | push-to-talk 收音按鈕、Rundown 環節按鈕、現場備註。不顯示 Avatar、不連 Gemini、不播放聲音。 |
+| `operator.html` | 工作人員手機 | push-to-talk 收音按鈕、Rundown 環節按鈕、救場語音。臨時狀況按住說話對 Luna 下指令。不顯示 Avatar、不連 Gemini、不播放聲音。 |
 | `index.html` | 任何一台裝置（單機） | 把上面兩者合併在同一頁，方便一個人在同一台裝置上快速測試 push-to-talk／環節切換的行為，不用配對兩台裝置。 |
 
 正式上場用 `stage.html` + `operator.html` 這一組（見下方「兩機模式」）；開發或彩排前想先確認邏輯對不對，開 `index.html` 最快。
@@ -36,7 +36,7 @@ python3 -m http.server 4173
 
 麥克風需要安全來源（`https://` 或 `localhost`），`file://` 直接開啟不會動。
 
-活動內容放在 [`config/show-config.json`](./config/show-config.json)。修改環節名稱、主持人提示文字或 `context` 後，重新整理 stage 與 operator；stage 載入並驗證設定，再把同一份 Rundown 同步給手機。設定檔只包含活動內容，不放 API key、Gemini 連線或 WebRTC 設定。
+活動內容放在 [`config/show-config.json`](./config/show-config.json)。各環節按鈕實際送出的指令見 [`docs/segment-instructions.md`](./docs/segment-instructions.md)。修改環節名稱、主持人提示文字或 `context` 後，重新整理 stage 與 operator；stage 載入並驗證設定，再把同一份 Rundown 同步給手機。設定檔只包含活動內容，不放 API key、Gemini 連線或 WebRTC 設定。
 
 ## 兩機模式（正式上場）
 
@@ -46,40 +46,43 @@ python3 -m http.server 4173
 4. 手機開 `operator.html`（掃 QR code 會自動帶入房號），按「連線」，允許麥克風權限。
 5. 配對成功後，`stage.html` 的配對面板會自動收起，只留乾淨的 Avatar 畫面；手機按住「按住說話」收音、放開輪到 Luna 回應，用 Rundown 按鈕切換環節。
 
-兩台裝置之間用 WebRTC（PeerJS 公用訊號伺服器牽線）的同一條有序 data channel 傳送 PCM 音訊與控制指令。手機與單機共用 AudioWorklet 收音，放開後會先送完句尾，再結束回合。更新時須同時重新整理手機與投影端，新舊音訊協定不能混用。會場 Wi-Fi 若限制 P2P，仍可能需要自備 TURN。
+兩台裝置之間用 WebRTC（PeerJS 公用訊號伺服器牽線）的同一條有序 data channel 傳送 PCM 音訊與控制指令。手機與單機共用 AudioWorklet 收音，放開後會先送完句尾，再結束回合。更新時須同時重新整理手機與投影端，新舊音訊協定不能混用。
+
+### 手機配對逾時
+
+同一台裝置可連、手機跨裝置連不上，代表訊號伺服器正常但 P2P 打不通。手機配對畫面會顯示雙方的 ICE 候選類型。
+
+1. 投影端控制台按「允許區網直連」後，用手機重新掃碼。Chrome 在頁面沒有麥克風權限時只提供 `.local` 名稱，許多手機與路由器解析不到。只取得權限，不收音。
+2. 仍失敗多半是路由器「用戶隔離」或防火牆擋 UDP，需要 TURN 中繼。可用 [Cloudflare Realtime TURN](https://developers.cloudflare.com/realtime/turn/) 或 [Metered](https://www.metered.ca/tools/openrelay/) 取得網址、帳號、密碼，填在投影端控制台，**重新整理投影端並重新掃碼**。憑證只存在該瀏覽器，不要寫進 repo（repo 公開）。QR code 與點擊連結帶有憑證，畫面上的文字網址與手動輸入房號不帶。PCM 16 kHz 經 TURN 的流量約每小時 115 MB（連續說話時）。
 
 ### 投影端救場與設備檢查
 
-在控制台選好聲線，按「用 Gemini TTS 產生五段語音」。使用 [Gemini 3.8 Flash TTS](https://aistudio.google.com/docs/speech-generation) 的 Interactions API，依序處理五句固定台灣華語台詞。每次產生可能計費。通話中沿用該場聲線，預設 Aoede。請確認相同聲線受兩種模型支援，逐段試聽並比較節奏與音量。聲線相同也不能保證聽感完全相同。
+救場語音是五句固定台詞，用與現場相同的 `gemini-4-live`、`zephyr` 聲音和主持人設定預錄成靜態 WAV，投影端只播檔案，不呼叫 API。
 
-語音依模型及聲線快取於同源 Cache Storage，載入後由既有 Web Audio 與嘴型管線播放。播放無須再呼叫 API，整站仍需網路啟動。控制台可檢查 Luna、Gemini、流程、音檔數、配對、麥克風與延遲。實際音響輸出需人工試音。
+在 YearEndParty 目錄以 Node.js 24 執行（會呼叫 Gemini Live，可能計費）：
 
-### 取得實體 WAV 檔
+```bash
+GEMINI_API_KEY=... node generate-backups.mjs
+```
 
-專案已附 [Aoede 五段 WAV](./nami-tts-v1/aoede/)，選用預設聲線時可直接試播，不需重新產生。
-
-投影端產生完成後，可從試聽按鈕下方逐一點選「下載 … WAV」，檔案會存到瀏覽器指定的下載位置。快取本身不會在專案資料夾建立檔案。
-
-要直接產生專案內的五個 WAV，請在 YearEndParty 目錄以 Node.js 24 執行 `node generate-backups.mjs aoede`。金鑰從環境變數 `GEMINI_API_KEY` 或 `GOOGLE_API_KEY` 讀取，也可用 `node --env-file="D:\secrets\nami.env" generate-backups.mjs aoede` 指定網站根目錄外的檔案。每個缺少的音檔會呼叫一次 Gemini TTS，可能計費。已有檔案會保留。
-
-預設輸出為 `nami-tts-v1/aoede/` 下的 `applause.wav`、`wait.wav`、`meal.wav`、`draw.wav`、`handover.wav`。要使用其他聲線，請改用投影端的聲線 ID。投影端優先使用瀏覽器快取，缺少時再讀取同聲線的專案音檔。
+也可用 `node --env-file="D:\secrets\nami.env" generate-backups.mjs`。輸出到 `backup-clips/`；已有檔案會保留（`--overwrite` 重錄）。逐字稿與台詞不一致時不寫檔（`--force` 強制寫入）。逐段試聽後再 commit。改了主持人設定或台詞（`backup-clips.js`）要重錄。
 
 ### 現場復原
 
 - 第一支成功配對的手機在同一分頁保留控制權，換機先按投影端「解除手機配對」。手機斷線後可取消重試。兩端通訊協定已更新，部署時一起重新整理。
-- 一般備註和得獎名單依序處理。手機用 ID 查詢狀態，未確認內容不自動重送。緊急停止及救場會取消佇列。
 
 - Gemini 連續失敗結束通話時，手機出現「重新連線 Luna」按鈕（投影端至少要按過一次「開始對話」）。
-- 手機可按「停止 Luna」立即喊停；備註欄可多行貼得獎名單；快捷台詞按鈕在 `config/show-config.json` 的 `quickNotes` 設定；重連時顯示倒數。
+- 手機可按「停止 Luna」立即喊停；重連時顯示倒數。
 - 投影端同一分頁重新整理沿用原房號；手機斷線會自動重連（最多 8 次），按「離線」則停止。重新整理投影端後仍需按一次「開始對話」。
 
 ## Live 模型與連線策略（`gemini-4-live`）
 
 模型固定為 `gemini-4-live`（[`host-config.js`](./host-config.js)），走 Bidi WebSocket，手動 VAD（PTT）、表情／動作工具與逐字稿設定沿用。
 
-- **每個環節重新連線**：operator 按下 Rundown 環節按鈕時，stage 以 `GeminiLiveClient.switchSegment()` 乾淨結束目前連線，建立全新 session（不續傳舊對話、重置 resumption handle），連上後先把環境資訊與本場紀錄（進行過的環節、送過的備註，有長度上限；手動結束對話或重新整理才清空）當成歷史送出，再送該環節的 `context` 讓 Luna 開口。重連期間 PTT 暫停，連上後恢復。環節仍由工作人員手動切換，不依時間表自動切換。提示成功送出才更新目前環節。可在每個環節選填正整數分鐘 `durationMinutes` 及文字 `operatorHint`，兩者只用於手機提示。
+- **每個環節重新連線**：operator 按下 Rundown 環節按鈕時，stage 以 `GeminiLiveClient.switchSegment()` 乾淨結束目前連線，建立全新 session（不續傳舊對話、重置 resumption handle），連上後先把環境資訊與本場紀錄（進行過的環節、單機頁送過的文字，有長度上限；手動結束對話或重新整理才清空）當成歷史送出，再送該環節的 `context` 讓 Luna 開口。重連期間 PTT 暫停，連上後恢復。環節仍由工作人員手動切換，不依時間表自動切換。提示成功送出才更新目前環節。可在每個環節選填正整數分鐘 `durationMinutes` 及文字 `operatorHint`，兩者只用於手機提示。
 - **閒置 keepalive**：Bidi 連線 120 秒沒有任何 client 訊息會被伺服器以 1008 關閉（實測在 02:00 發生）。閒置且超過 55 秒沒送訊息時，送一則不觸發回覆的空 `clientContent`；若仍被閒置關閉，會立即重連且不計入 3 次失敗上限。
-- **聲音選擇**：只提供女聲。預設選單是 13 種 Voices API 標示為 female 的聲音（預設 `aoede`）；「載入清單」用目前填的 API key 呼叫 `GET /v1beta/voices?type=prebuilt`，只列其中的女聲（約 1,100 種），先選語言再挑聲音，下次連線生效。
+- **聲音**：固定 `zephyr`（[`host-config.js`](./host-config.js) 的 `LIVE_VOICE`），設定頁不提供選擇。
+- **幕後指令**：system prompt 要求 Luna 把語音／文字指令直接變成對來賓說的主持詞，不回答或確認指令。
 - **角色模型**：載入 Luna 的 33 張 WebP，支援 11 種表情。WebGL 負責頭部和呼吸動畫，Canvas 2D 備援保留表情及嘴型。
 - **Tool 回覆**：gemini-4-live 每收到一則非 `SILENT` 的 `toolResponse` 就會再講一輪，所以 tool 結果會等該輪 `turnComplete` 後一次回傳，已經講過話時帶 `scheduling: "SILENT"`（與 `response` 同層才有效）。
 - **除錯 log**：DevTools console 以 `[luna` 過濾，可看到每條連線（`s`）、每輪（`t`）的送出與接收事件，不含 API key 與音訊。
@@ -97,8 +100,8 @@ python3 -m http.server 4173
 
 ## 檔案結構
 
-- `backup-tts.js` 管理固定台詞、Gemini TTS 請求、快取與解碼。
-- `operator-tools.js` 管理手機設備狀態、計時、名單與送出紀錄。
+- `backup-clips.js` 管理固定台詞與音檔載入；`generate-backups.mjs` 預錄音檔。
+- `operator-tools.js` 管理手機設備狀態、計時與救場按鈕。
 - `host-settings.js` 管理單機與投影端設定、舊金鑰移轉和清除。
 
 ```text

@@ -417,7 +417,7 @@
     <p class="sub">一支 Luna 虛擬主持人，怎麼靠兩台裝置的 WebRTC 配對收音、靠 Gemini Live API 即時聽說、再靠 function calling 把「說話」變成表情與動作。這份文件拆解三條主線的實際協定與程式邏輯，附上可對照原始碼的關鍵片段。</p>
     <div class="stack-chips">
       <span class="chip">PeerJS 1.5.4 · WebRTC DataChannel</span>
-      <span class="chip">Gemini 4 Live · Gemini 3.8 Flash TTS</span>
+      <span class="chip">Gemini 4 Live · zephyr</span>
       <span class="chip">WebGL · Canvas 2D</span>
       <span class="chip">Vanilla JS · EventBus</span>
     </div>
@@ -467,8 +467,7 @@ graph LR
     GLC --> AP["GeminiAudioPlayer<br/>接會場音響"]
     GLC --> LS["LipSyncEngine"]
   end
-  TTS["Gemini 3.8 Flash TTS"] --> CACHE["依聲線快取 WAV"]
-  CACHE --> AP
+  CLIPS["預錄救場 WAV"] --> AP
   OPUI <-->|"單一 reliable/ordered DataChannel"| PL
   OPUI -. 僅 signaling .-> BROKER[("PeerJS 雲端 Broker")]
   PL -. 僅 signaling .-> BROKER
@@ -568,20 +567,18 @@ sequenceDiagram
             <tr><td><span class="tag op">operator → stage</span></td><td><code>ptt</code></td><td><code>{active:true|false}</code></td><td>AudioWorklet 產生的發話起訖</td></tr>
             <tr><td><span class="tag op">operator → stage</span></td><td><code>audio</code></td><td><code>{bytes:Uint8Array}</code></td><td>16kHz mono PCM16 LE，每包 ≤640 bytes</td></tr>
             <tr><td><span class="tag op">operator → stage</span></td><td><code>segment</code></td><td><code>{id:"lucky_draw"}</code></td><td>切換 Rundown 環節</td></tr>
-            <tr><td><span class="tag op">operator → stage</span></td><td><code>note</code></td><td><code>{id,text,quick?}</code></td><td>循序送出備註，快捷台詞不寫入回顧</td></tr>
-            <tr><td>投影 → 手機</td><td>rundown-sync</td><td>schemaVersion, segments, quickNotes, currentId, elapsed, switching?</td><td>配對、流程載入及手動結束時同步環節與計時</td></tr>
+            <tr><td>投影 → 手機</td><td>rundown-sync</td><td>schemaVersion, segments, currentId, elapsed, switching?</td><td>配對、流程載入及手動結束時同步環節與計時</td></tr>
             <tr><td><span class="tag stage">stage → operator</span></td><td><code>status</code></td><td><code>{state}</code></td><td>idle / listening / thinking / speaking / interrupted</td></tr>
             <tr><td><span class="tag stage">stage → operator</span></td><td><code>connection</code></td><td><code>{status}</code></td><td>connected / connecting / reconnecting / failed / offline</td></tr>
             <tr><td><span class="tag stage">stage → operator</span></td><td><code>transcript</code></td><td><code>{role,text}</code></td><td>使用者／模型逐字稿（部分更新）</td></tr>
             <tr><td><span class="tag stage">stage → operator</span></td><td><code>turn-complete</code></td><td>–</td><td>清除本輪逐字稿合併狀態</td></tr>
             <tr><td><span class="tag stage">stage → operator</span></td><td><code>segment-ack</code></td><td><code>{id,status}</code></td><td>switching / sent / failed</td></tr>
-            <tr><td><span class="tag stage">stage → operator</span></td><td><code>note-ack</code></td><td><code>{id,status}</code></td><td>queued / sent / playing / finished / interrupted / cancelled / rejected / unknown</td></tr>
             <tr><td>雙向</td><td>ping / pong</td><td>at</td><td>檢查往返延遲與救場語音</td></tr>
-            <tr><td>手機 → 投影</td><td>note-query / play-backup</td><td>id</td><td>查詢備註或播放快取</td></tr>
+            <tr><td>手機 → 投影</td><td>play-backup</td><td>id</td><td>播放救場語音</td></tr>
             <tr><td>投影 → 手機</td><td>pair-ok / pair-rejected / show-ended</td><td>依事件</td><td>配對結果與手動結束</td></tr>
             <tr><td><span class="tag stage">stage → operator</span></td><td><code>notice</code></td><td><code>{text}</code></td><td>顯示給工作人員的提示</td></tr>
             <tr><td><span class="tag">operator → stage</span></td><td><code>restart</code></td><td>–</td><td>通話失敗結束後重新開始</td></tr>
-            <tr><td><span class="tag">operator → stage</span></td><td><code>stop</code></td><td>–</td><td>停止語音並取消排隊備註</td></tr>
+            <tr><td><span class="tag">operator → stage</span></td><td><code>stop</code></td><td>–</td><td>停止目前語音</td></tr>
           </tbody>
         </table>
       </div>
@@ -593,7 +590,7 @@ sequenceDiagram
   // 直接斷線重連，而不是繼續送過期的音訊/指令
 }</code></pre>
       <p>一旦網路壅塞就主動斷線重配對，避免 Gemini 根據「過期的」PTT 片段做出反應，比繼續硬塞更安全。</p>
-      <div class="warn"><b>已知風險：</b><code class="inline">ICE_SERVERS</code> 目前只設定 Google 的公用 STUN，沒有 TURN。若會場 Wi-Fi 對同網段裝置做「用戶隔離」（許多飯店/場地預設如此），純 STUN 可能打不通，正式上場前務必在實際場地網路先測一次配對，並準備好 TURN 憑證（例如 Twilio NTS、metered.ca）填進 <code class="inline">ICE_SERVERS</code>。</div>
+      <div class="warn"><b>手機配對逾時：</b>手機畫面會顯示雙方 ICE 候選類型。先在投影端控制台按「允許區網直連」（Chrome 沒有麥克風權限時只給 <code class="inline">.local</code> 名稱），再重新掃碼。若會場 Wi-Fi 做「用戶隔離」，需要 TURN：在控制台填網址、帳號、密碼，重新整理投影端並重新掃 QR code。憑證經網址的 <code class="inline">#turn=</code> 帶給手機，不要寫進公開 repo。</div>
     </section>
 
     <section id="s3">
@@ -778,7 +775,7 @@ stateDiagram-v2
           <tbody>
             <tr><td><code>gemini.connected</code> / <code>gemini.disconnected</code> / <code>gemini.connection-lost</code></td><td>GeminiLiveClient</td><td>連線生命週期</td></tr>
             <tr><td><code>gemini.audio</code></td><td>GeminiLiveClient</td><td>模型回覆的 PCM 音訊片段</td></tr>
-            <tr><td><code>gemini.segment-sent</code> / <code>gemini.note</code></td><td>GeminiLiveClient</td><td>更新流程與備註狀態</td></tr>
+            <tr><td><code>gemini.segment-sent</code></td><td>GeminiLiveClient</td><td>更新流程</td></tr>
             <tr><td><code>gemini.user-transcript</code> / <code>gemini.model-transcript</code></td><td>GeminiLiveClient</td><td>雙向逐字稿（診斷／轉發給手機）</td></tr>
             <tr><td><code>gemini.turn-complete</code> / <code>gemini.interrupted</code></td><td>GeminiLiveClient</td><td>回合結束／被打斷</td></tr>
             <tr><td><code>gemini.avatar-emotion</code></td><td>GeminiLiveClient</td><td>工具呼叫解析後的表情結果</td></tr>
@@ -796,7 +793,7 @@ stateDiagram-v2
       <ul>
         <li>抽獎、音效、AI 自動建議換環節等擴充工具還沒做；環節切換一律由工作人員手動觸發，Luna 不會自己宣布進入下一環節。</li>
         <li>API key 預設存在 sessionStorage，勾選記住才寫入 localStorage。共用電腦使用後請清除金鑰並結束通話。</li>
-        <li><code class="inline">ICE_SERVERS</code> 只有 STUN 沒有 TURN，尚未在真實兩台裝置＋真實會場網路下測試過配對，上場前務必實測（見第 02.4 節）。</li>
+        <li>內建只有 STUN，TURN 需自行在控制台填寫；尚未在真實兩台裝置＋真實會場網路下測試過配對，上場前務必實測（見第 02.4 節）。</li>
         <li>Context window compression 與 session resumption 能延長單條連線的壽命，但不保證整場活動不斷線；長時間運行的韌性仍待實機驗證。</li>
         <li>LipSync 與情緒交叉淡化都是前端啟發式規則，不是模型直接輸出的表情/口型資料，效果與模型生成語音的節奏相關，非公式可完全保證。</li>
       </ul>
@@ -808,26 +805,8 @@ stateDiagram-v2
     </section>
 
     <section id="s9">
-      <div class="sec-head"><span class="sec-num">09</span><h2>備註佇列與送達確認</h2></div>
-      <pre class="code-block"><code>{"type":"note","id":"範例ID","text":"請回座"}
-{"type":"note-ack","id":"範例ID","status":"queued"}
-{"type":"note-query","id":"範例ID"}</code></pre>
-      <p>手機產生訊息 ID，投影端等上一輪回合與音訊都結束才送下一筆。sent 表示已透過連線送出，playing 表示開始接收語音，finished 表示本輪結束。未確認時先核對現場聲音，重連只查詢狀態。名單可逐位或整批播報，讀音可用括號提示，實際人名仍需人工確認。</p>
-      <figure class="diagram"><pre class="mermaid">
-sequenceDiagram
-    participant O as 手機
-    participant S as 投影端
-    participant G as Gemini Live
-    O->>S: note
-    S-->>O: queued
-    S->>S: 等待回合及播放結束
-    S->>G: clientContent
-    S-->>O: sent
-    G-->>S: audio
-    S-->>O: playing
-    S->>S: 等回合結束與 audio.drained
-    S-->>O: finished
-      </pre><figcaption>重連以 note-query 查詢既有 ID，避免重複播報。</figcaption></figure>
+      <div class="sec-head"><span class="sec-num">09</span><h2>幕後語音指令</h2></div>
+      <p>臨時狀況由工作人員按住說話下指令。system prompt 要求 Luna 把指令直接變成對來賓說的主持詞，不回答、不確認、不複述指令；指令中的人名和獎項照實唸出。各環節按鈕送出的文字見 <a href="./docs/segment-instructions.md">環節指令清單</a>。</p>
     </section>
 
     <section id="s10">
@@ -837,10 +816,9 @@ sequenceDiagram
 
     <section id="s11">
       <div class="sec-head"><span class="sec-num">11</span><h2>救場語音與備援機制</h2></div>
-      <p>先選聲線，在投影端按「用 Gemini TTS 產生五段語音」。每次完整產生發出五次可能計費的請求。台詞依聲線快取，顯示 5/5 後逐段試聽。若該聲線不受 TTS 支援，選擇共同支援的內建聲線並重啟通話。救場播放會停止目前語音並取消排隊備註。斷網時保持頁面開啟，直接在筆電播放。</p>
+      <p>五句固定台詞以現場相同的 gemini-4-live、zephyr 聲音預錄，放在 <code>backup-clips/</code>。執行 <code>node generate-backups.mjs</code>（需 <code>GEMINI_API_KEY</code>）產生，逐段試聽後部署。投影端只播靜態檔；救場播放會停止目前語音。斷網時保持頁面開啟，直接在筆電播放。</p>
     </section>
 
-    <p>要保留實體音檔，請在投影端點選各段「下載 … WAV」。瀏覽器快取不會自動寫入專案。命令列可用 <code>node generate-backups.mjs aoede</code> 產生至 <code>nami-tts-v1/aoede/</code>。</p>
     <section id="s12">
       <div class="sec-head"><span class="sec-num">12</span><h2>正式活動操作流程</h2></div>
       <p>先暫停投影，確認 Luna、活動流程、語音快取與音響。開始對話後再配對手機，試說一句確認麥克風、延遲與語音。關閉控制台再投影。散場時結束對話，解除配對，清除金鑰並關閉兩端頁面。</p>
@@ -848,7 +826,7 @@ sequenceDiagram
 
     <section id="s13">
       <div class="sec-head"><span class="sec-num">13</span><h2>故障排除</h2></div>
-      <p>手機無法連線時先核對版本、房號和配對鎖。名單送出未確認時不要直接重送。語音異常時立即停止，從備註紀錄核對。Gemini 無法恢復時使用試聽過的救場語音，必要時由真人接手。</p>
+      <p>手機無法連線時先看手機上的診斷訊息，再核對版本、房號和配對鎖。語音異常時立即停止。Gemini 無法恢復時使用試聽過的救場語音，必要時由真人接手。</p>
     </section>
     <p><a href="./OPERATION_GUIDE.md">操作手冊</a> · <a href="./TEST_PLAN.md">驗收清單</a> · <a href="#s2">訊息規格</a></p>
   </main>
@@ -877,7 +855,7 @@ sequenceDiagram
       ["s6", "06", "事件總覽"],
       ["s7", "07", "目前的限制"],
       ["s8","08","Rundown 與跨環節記憶"],
-      ["s9","09","備註佇列與送達確認"],
+      ["s9","09","幕後語音指令"],
       ["s10","10","斷線復原與配對保護"],
       ["s11","11","救場語音與備援機制"],
       ["s12","12","正式活動操作流程"],

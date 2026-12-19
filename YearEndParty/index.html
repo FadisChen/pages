@@ -94,12 +94,10 @@
             <div class="field-group">
               <label for="apiKey">Gemini API key <small>預設僅此分頁</small></label>
               <div class="input-with-action"><input id="apiKey" name="apiKey" type="password" placeholder="貼上 AIza… 金鑰" autocomplete="off" spellcheck="false"><button type="button" id="toggleKey" aria-label="顯示或隱藏 API key">show</button></div>
-              <label><input type="checkbox" id="rememberKey"> 在此瀏覽器記住金鑰</label>
-              <button type="button" id="clearKey">清除已儲存金鑰</button>
+              <label class="check-label"><input type="checkbox" id="rememberKey"> 在此瀏覽器記住金鑰</label>
+              <button type="button" class="secondary-button" id="clearKey">清除已儲存金鑰</button>
               <p class="field-hint">共用電腦請勿勾選。清除後已建立的通話仍會使用原金鑰，請結束對話。</p>
             </div>
-            <div class="field-group"><label for="voice">Voice</label><select id="voice" name="voice"><option value="zephyr">Zephyr</option><option value="kore">Kore</option><option value="leda">Leda</option><option value="aoede" selected>Aoede</option><option value="callirrhoe">Callirrhoe</option><option value="autonoe">Autonoe</option><option value="despina">Despina</option><option value="erinome">Erinome</option><option value="laomedeia">Laomedeia</option><option value="achernar">Achernar</option><option value="gacrux">Gacrux</option><option value="vindemiatrix">Vindemiatrix</option><option value="sulafat">Sulafat</option></select></div>
-            <div class="field-group"><label for="voiceLang">聲音語言 <small>只列女聲</small></label><div class="input-with-action"><select id="voiceLang" aria-label="聲音語言"><option value="">尚未載入</option></select><button type="button" id="loadVoices">載入清單</button></div><p class="field-hint">需先填 API key；載入完整女聲清單後先選語言，再從上方 Voice 挑選，下次連線生效。</p></div>
             <div class="field-group"><label for="userSystemPrompt">主持人設定 <small>下次連線生效</small></label><textarea id="userSystemPrompt" name="userSystemPrompt" rows="6" spellcheck="false"></textarea><p class="field-hint">可調整 Luna 的主持風格與個性；環節流程、工具使用規則由程式固定，不會顯示在這裡。</p></div>
           </form>
           </div>

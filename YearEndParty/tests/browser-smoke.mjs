@@ -24,8 +24,9 @@ window.Peer = class extends Events {
     const conn = new Events(); conn.open = true;
     conn.send = data => window.sent.push(data.type === 'audio' ? { ...data, bytes: Array.from(data.bytes) } : data);
     conn.close = () => { conn.open = false; conn.emit('close'); };
+    conn.peerConnection = { localDescription: { sdp: 'a=candidate:1 1 udp 1 x.local 9 typ host' }, remoteDescription: { sdp: 'a=candidate:1 1 udp 1 192.168.0.2 9 typ host' } };
     window.connection = conn;
-    setTimeout(() => { conn.emit('open'); conn.emit('data', {type:'pair-ok'}); }, 0);
+    if (!window.failPairing) setTimeout(() => { conn.emit('open'); conn.emit('data', {type:'pair-ok'}); }, 0);
     return conn;
   }
   destroy() { this.destroyed = true; this.emit('close'); }
@@ -35,24 +36,20 @@ const server = createServer(async (req, res) => {
     const pathname = decodeURIComponent(new URL(req.url, "http://localhost").pathname);
     const target = resolve(repo, `.${pathname}`);
     if (!target.startsWith(resolve(repo) + sep)) { res.writeHead(403).end(); return; }
-    let body = await readFile(target);
+    let body = pathname.includes("/backup-clips/") ? null : await readFile(target);
     if (pathname.endsWith("operator.html")) body = Buffer.from(body.toString().replace(/<script src="https:[^"]*peerjs[^\n]*<\/script>/, `<script>${fakePeer}</script>`));
     if (pathname.endsWith("stage.html")) {
+      body = Buffer.from(body.toString().replace(/<script src="https:[^"]*"><\/script>/g, "").replace("<body>", `<body><script>${fakePeer}</script>`));
+    }
+    if (pathname.includes("/backup-clips/")) {
       const wav = Buffer.alloc(4844);
       wav.write("RIFF"); wav.writeUInt32LE(wav.length - 8, 4); wav.write("WAVEfmt ", 8);
       wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
       wav.writeUInt32LE(24000, 24); wav.writeUInt32LE(48000, 28); wav.writeUInt16LE(2, 32);
       wav.writeUInt16LE(16, 34); wav.write("data", 36); wav.writeUInt32LE(4800, 40);
-      const mock = `<script>${fakePeer}
-        const originalFetch = window.fetch;
-        window.requests = 0;
-        window.fetch = async (url, options) => {
-          if (!String(url).startsWith("https://generativelanguage.googleapis.com/")) return originalFetch(url, options);
-          window.requests++;
-          return Response.json({ steps: [{ type: "model_output", content: [{ type: "audio", data: "${wav.toString("base64")}" }] }] });
-        };
-      </script>`;
-      body = Buffer.from(body.toString().replace(/<script src="https:[^"]*"><\/script>/g, "").replace("<body>", "<body>" + mock));
+      res.setHeader("Content-Type", "audio/wav");
+      res.end(wav);
+      return;
     }
     if (pathname.endsWith("/app.js") || pathname.endsWith("/stage.js")) {
       body = Buffer.from(body.toString().replaceAll("new App()", "(window.testApp = new App())"));
@@ -141,15 +138,15 @@ try {
   assert.deepEqual(await evaluate("sent.filter(m => m.type !== 'ping').at(-1)"), { type: "ptt", active: false });
   await evaluate("connection.emit('data',{type:'connection',status:'connected'}); connection.emit('data',{type:'rundown-sync',schemaVersion:1,segments:[{id:'a',label:'開場',context:'開始'}]}); nextSegment.click(); nextSegment.click()");
   assert.equal(await evaluate("sent.filter(m=>m.type==='segment').length"), 1);
-  await evaluate("connection.emit('data',{type:'segment-ack',status:'sent',id:'a'}); award.value='頭獎'; names.value='小明'; preview.click(); winners.querySelector('button').click()");
-  assert.equal(await evaluate("sent.filter(m=>m.type==='note').length"), 1);
-  await evaluate("connection.emit('data',{type:'note-ack',id:sent.find(m=>m.type==='note').id,status:'queued'})");
-  assert.match(await evaluate("records.textContent"), /排隊中/);
+  assert.equal(await evaluate("Boolean(document.querySelector('#noteInput, #quickGrid, #names, #records'))"), false);
   await evaluate("document.getElementById('disconnectButton').click()");
   assert.equal(await evaluate("document.getElementById('controlPanel').hidden"), true);
-  assert.match(await evaluate("records.textContent"), /未確認/);
-  await evaluate("connectForm.requestSubmit()");
-  await waitFor("!controlPanel.hidden && sent.some(m => m.type === 'note-query')");
+  await evaluate("window.failPairing = true; connectForm.requestSubmit()");
+  await waitFor("window.connection.open");
+  await evaluate("new Promise(r => setTimeout(r, 200)).then(() => connection.emit('error', {message:'negotiation failed'}))");
+  assert.equal(await evaluate("diagnosis.textContent"), "P2P 打不通：手機 host(.local)，投影端 host，未設定 TURN");
+  await evaluate("window.failPairing = false; connectForm.requestSubmit()");
+  await waitFor("!controlPanel.hidden && diagnosis.hidden");
   await evaluate("connection.emit('close'); cancelRetry.click()");
   assert.equal(await evaluate("cancelRetry.hidden && controlPanel.hidden"), true);
   async function waitFor(expression, attempts = 60) {
@@ -174,12 +171,9 @@ try {
     await waitFor("document.querySelector('#avatarCanvas') === testApp.avatar.canvas && !testApp.pipWindow");
     console.log("PASS: Luna PiP and stage restore");
   }
-  await waitFor("document.querySelector('#ttsStatus')?.textContent.includes('5/5')");
-  assert.equal(await evaluate("requests"), 0);
-  assert.equal(await evaluate("fetch(backupDownloads.firstChild.href).then(r=>r.blob()).then(b=>b.size > 48000)"), true);
-  await evaluate("apiKey.value='fake-test'; apiKey.dispatchEvent(new Event('input',{bubbles:true})); generateBackup.click()");
-  await waitFor("!generateBackup.disabled && backupGrid.children.length === 5");
-  assert.equal(await evaluate("requests"), 5);
+  await waitFor("document.querySelector('#backupStatus')?.textContent.includes('5/5')");
+  assert.equal(await evaluate("Boolean(document.querySelector('#voice, #generateBackup, #loadVoices'))"), false);
+  await evaluate("apiKey.value='fake-test'; turnUrl.value='turn:example.com:3478'; turnUser.value='u'; turnCredential.value='p'; apiKey.dispatchEvent(new Event('input',{bubbles:true}))");
   assert.equal(await evaluate("JSON.stringify(localStorage).includes('fake-test')"), false);
   assert.equal(await evaluate("JSON.stringify(sessionStorage).includes('fake-test')"), true);
   await evaluate("clearKey.click()");
@@ -187,10 +181,8 @@ try {
   await evaluate("window.beforeReload=true");
   await call("Page.reload");
   await waitFor("!window.beforeReload && document.querySelectorAll('#backupGrid button').length === 5");
-  await waitFor("document.querySelectorAll('#backupDownloads a').length === 5");
-  assert.equal(await evaluate("new Set([...backupDownloads.children].map(a=>a.download)).size"), 5);
-  assert.equal(await evaluate("fetch(backupDownloads.firstChild.href).then(r=>r.blob()).then(b=>b.slice(0,4).text())"), "RIFF");
-  assert.equal(await evaluate("requests"), 0);
+  await evaluate("testApp.showRoomCode('yep-test')");
+  assert.equal(await evaluate("roomUrl.href.includes('#turn=') && !roomUrl.textContent.includes('#turn=')"), true);
   await evaluate("backupGrid.firstChild.click()");
   await waitFor("stageCard.dataset.state==='speaking'");
   await waitFor("stageCard.dataset.state==='idle'");
@@ -201,10 +193,10 @@ try {
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
     assert.equal(await evaluate("[...document.querySelectorAll('a[href^=\"#\"]')].every(a=>document.querySelector(a.hash))"), true);
   }
-  await waitFor("document.querySelectorAll('pre.mermaid svg').length === 7");
+  await waitFor("document.querySelectorAll('pre.mermaid svg').length === 6");
   assert.equal(await evaluate("document.querySelectorAll('pre.mermaid .error-icon').length"), 0);
   assert.deepEqual(errors, []);
-  console.log(`PASS: Edge microphone/worklet, ${messages.length - 2} ordered PCM frames, PTT release, readiness, transcript, note receipts, stage TTS cache, playback and handbook layout`);
+  console.log(`PASS: Edge microphone/worklet, ${messages.length - 2} ordered PCM frames, PTT release, readiness, transcript, pairing diagnosis, backup clips, playback and handbook layout`);
 } finally {
   socket?.close();
   browser.kill();

@@ -5,16 +5,15 @@ import { DEFAULT_USER_SYSTEM_PROMPT } from "./host-config.js";
 import { EMOTIONS, STATES, STATE_LABELS, EventBus, AvatarStateMachine, LipSyncEngine, formatClock } from "./avatar-scene.js";
 import { LunaAvatarController } from "./luna-avatar-controller.js";
 import { collectSessionContext } from "./session-context.js";
-import { loadClip, LINES } from "./backup-tts.js";
-import { BACKUPS, randomRoomCode, createPeer } from "./webrtc-link.js";
+import { loadClip, LINES } from "./backup-clips.js";
+import { BACKUPS, randomRoomCode, createPeer, turnServers, encodeTurn } from "./webrtc-link.js";
 import { DEFAULT_SHOW_CONFIG, loadShowConfig, resolveSegment } from "./show-config.js";
 import { readSettings, storeSettings } from "./host-settings.js";
-import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice-list.js";
 
 // stage.js — 投影端筆電使用：只負責顯示 Avatar、連線 Gemini Live、播放語音（接會場音響）。
 // 不做任何現場控制——push-to-talk 與 Rundown 環節切換的指令，全部來自手機（operator.html）
 // 與 16 kHz PCM 音訊一起透過同一條有序 WebRTC data channel 傳送。
-// 不在這台裝置上呼叫 getUserMedia()，也不重新取樣手機音訊。
+// 不在這台裝置上收音（「允許區網直連」只為了取得權限，拿到串流立刻停掉），也不重新取樣手機音訊。
 //
 // 這份檔案是 YearEndParty/app.js（單機測試版原型）的姊妹版本：Luna 渲染、Lip Sync、
 // State Machine 沿用；Gemini Live 與播放使用共用模組。差異在「輸入來源」——
@@ -27,11 +26,12 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
   const ROOM_KEY = "year-end-party.stage.room"; // 只存 sessionStorage：同一分頁重新整理沿用房號
   const ROOM_RETRY_LIMIT = 5;
   const STATE_COPY = Object.freeze({ idle: "等待遙控端下指令", listening: "正在聽工作人員說話", thinking: "讓我想一下", speaking: "主持詞正在變成表情", interrupted: "收到，請繼續說" });
-  const DEFAULT_USER_SETTINGS = Object.freeze({ voice: DEFAULT_VOICE, userSystemPrompt: DEFAULT_USER_SYSTEM_PROMPT, apiKey: "" });
+  const DEFAULT_USER_SETTINGS = Object.freeze({ userSystemPrompt: DEFAULT_USER_SYSTEM_PROMPT, apiKey: "" });
 
   class PeerLink {
-    constructor(bus) {
+    constructor(bus, iceServers = []) {
       this.bus = bus;
+      this.iceServers = iceServers;
       this.peer = null;
       this.roomCode = "";
       this.dataConn = null;
@@ -52,7 +52,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
     openPeer(id) {
       if (this.closing) return;
       let peer;
-      try { peer = createPeer(id); }
+      try { peer = createPeer(id, this.iceServers); }
       catch (error) { this.bus.emit("peerlink.error", error); return; }
       const deadline = setTimeout(() => {
         if (this.closing || this.peer !== peer || peer.open) return;
@@ -140,7 +140,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
       this.lipSync = new LipSyncEngine(this.audioPlayer, this.bus);
       this.avatar = new LunaAvatarController(this.ui.avatarCanvas, this.bus);
       this.gemini = new GeminiLiveClient(this.bus);
-      this.peerLink = new PeerLink(this.bus);
+      this.peerLink = new PeerLink(this.bus, turnServers(this.settings.turn));
       this.callActive = false;
       this.callToken = 0;
       this.turnComplete = false;
@@ -148,8 +148,8 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
       this.pttActive = false;
       this.currentSegmentId = "";
       this.hasEverPaired = false;
-      this.receipts = new Map();
       this.setupBackup();
+      this.setupDirect();
       document.getElementById("unpair").onclick = () => {
         if (!confirm("解除手機配對並開放其他手機連線？")) return;
         this.peerLink.unpair();
@@ -177,63 +177,29 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
     setupBackup() {
       this.backups = new Map();
       const grid = document.getElementById("backupGrid");
-      const downloads = document.getElementById("backupDownloads");
-      const clearDownloads = () => {
-        for (const link of downloads.querySelectorAll("a")) URL.revokeObjectURL(link.href);
-        downloads.replaceChildren();
-      };
-      const generate = document.getElementById("generateBackup");
-      const report = document.getElementById("ttsStatus");
-      const refresh = async (generateAll = false) => {
-        const voice = this.callActive ? this.gemini.config?.voice || this.ui.voice.value : this.ui.voice.value;
-        const key = this.ui.apiKey.value.trim();
-        if (generateAll && !key) { report.textContent = "請先填入 Gemini API key。"; return; }
-        if (!generateAll && this.backupVoice === voice) return;
-        this.backupVoice = voice;
-        const token = this.backupToken = Symbol();
-        generate.disabled = true;
-        if (!generateAll) {
-          this.backups.clear();
-          grid.replaceChildren();
-          clearDownloads();
-        }
-        report.textContent = voice + " · 載入中";
+      const report = document.getElementById("backupStatus");
+      const load = async () => {
+        report.textContent = "救場語音載入中";
         try {
           const context = new OfflineAudioContext(1, 1, 24000);
           for (const [id, label] of Object.entries(BACKUPS)) {
-            if (token !== this.backupToken) return;
-            if (generateAll) report.textContent = voice + " · 產生中 " + label;
-            const clip = await loadClip(context, voice, id, generateAll ? key : "");
-            if (token !== this.backupToken) return;
+            const clip = await loadClip(context, id);
             if (!clip) continue;
             this.backups.set(id, clip);
-            const button = grid.querySelector('[data-clip="' + id + '"]') || document.createElement("button");
-            button.dataset.clip = id;
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "secondary-button";
             button.textContent = label;
             button.title = LINES[id];
             button.onclick = () => this.playBackup(id);
-            if (!button.isConnected) grid.append(button);
+            grid.append(button);
           }
-          report.textContent = voice + " · 已載入 " + this.backups.size + "/5，請逐段試聽。";
+          report.textContent = "已載入 " + this.backups.size + "/5" + (this.backups.size < 5 ? "，缺少的音檔請執行 node generate-backups.mjs 產生。" : "，請逐段試聽。");
         } catch (error) {
-          if (token === this.backupToken) report.textContent = "救場語音載入失敗：" + error.message;
-        } finally {
-          if (token === this.backupToken) {
-            generate.disabled = false;
-            clearDownloads();
-            for (const [id, clip] of this.backups) {
-              const link = document.createElement("a");
-              link.href = URL.createObjectURL(new Blob([clip.wav], { type: "audio/wav" }));
-              link.download = "luna-" + voice + "-" + id + ".wav";
-              link.textContent = "下載 " + BACKUPS[id] + " WAV";
-              downloads.append(link);
-            }
-          }
+          report.textContent = "救場語音載入失敗：" + error.message;
         }
       };
-      this.refreshBackup = refresh;
-      generate.onclick = () => refresh(true);
-      this.ui.voice.addEventListener("input", () => refresh());
+      load();
       document.getElementById("stopLocal").onclick = () => this.stopSpeaking();
       this.bus.on("audio.drained", () => {
         if (!this.gemini.backupActive) return;
@@ -249,6 +215,29 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
           "語音 " + this.backups.size + "/5", this.ui.peerBadge.textContent,
           this.peerLink.dataConn?.open ? this.mobileCheck : ""].filter(Boolean).join(" · ");
       }, 1000);
+    }
+    // Chrome 只有在頁面取得麥克風權限後，WebRTC 才會提供真實區網 IP（否則是 .local），手機才比較連得上。
+    async setupDirect() {
+      const button = document.getElementById("allowDirect");
+      const status = document.getElementById("directStatus");
+      const render = (granted) => {
+        button.hidden = granted;
+        status.textContent = granted ? "區網直連：已允許。" : "手機掃碼後配對逾時的話，先按下方按鈕再重新掃碼（只取得權限，不收音）。";
+      };
+      render(false);
+      button.onclick = async () => {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          stream.getTracks().forEach((track) => track.stop());
+          render(true);
+          this.showToast("已允許區網直連，請用手機重新掃碼。");
+        } catch { this.showError("未取得麥克風權限，請在瀏覽器網址列的網站設定允許後再試。", true); }
+      };
+      try {
+        const permission = await navigator.permissions.query({ name: "microphone" });
+        permission.onchange = () => render(permission.state === "granted");
+        render(permission.state === "granted");
+      } catch { /* 瀏覽器不支援查詢麥克風權限時保留按鈕 */ }
     }
     async playBackup(id) {
       const clip = this.backups.get(id);
@@ -277,7 +266,6 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
       this.showConfigReady = true;
       this.settings.userSystemPrompt = loaded.host.userSystemPrompt;
       this.applySettings();
-      this.refreshBackup();
       this.sendRundownSync();
     }
     bindEvents() {
@@ -288,13 +276,11 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
       this.ui.settingsDialog.addEventListener("click", (event) => { if (event.target === this.ui.settingsDialog) this.closeSettings(); });
       this.ui.toggleKey.addEventListener("click", () => { const visible = this.ui.apiKey.type === "text"; this.ui.apiKey.type = visible ? "password" : "text"; this.ui.toggleKey.textContent = visible ? "show" : "hide"; });
       this.ui.settingsForm.addEventListener("input", () => this.saveSettings());
-      this.ui.loadVoices.addEventListener("click", () => this.loadVoiceList());
 
       this.bus.on("avatar.loading", ({ progress }) => { this.ui.modelStatus.textContent = `Luna / ${progress > 0 ? `${Math.round(progress * 100)}%` : "LOADING"}`; });
       this.bus.on("avatar.ready", () => { this.ui.modelStatus.textContent = "Luna / READY"; });
       this.bus.on("avatar.error", (error) => { this.ui.modelStatus.textContent = "Luna / ERROR"; this.showError(`Luna 載入失敗：${error.message || error}`, true); });
 
-      this.bus.on("gemini.note", ({ id, status }) => this.ackNote(id, status));
       this.bus.on("gemini.segment-sent", () => {
         const segment = this.switching;
         if (!segment) return;
@@ -341,11 +327,6 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
         return;
       }
       if (message.type === "play-backup") { this.playBackup(message.id); return; }
-      if (message.type === "note-query") {
-        const status = this.receipts.get(message.id);
-        this.peerLink.send({ type: "note-ack", id: message.id, status: status || "unknown" });
-        return;
-      }
       if (message.type === "ptt") { message.active ? this.startPtt() : this.stopPtt(); return; }
       if (message.type === "audio") {
         const bytes = message.bytes instanceof ArrayBuffer ? new Uint8Array(message.bytes) : message.bytes;
@@ -361,7 +342,6 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
         else this.peerLink.send({ type: "segment-ack", status: "failed", id: message.id });
         return;
       }
-      if (message.type === "note") { this.deliverNote(message.text, message.quick, message.id); return; }
       if (message.type === "stop") { this.stopSpeaking(); return; }
       if (message.type === "restart") this.restartCall();
     }
@@ -378,17 +358,6 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
       this.lipSync.reset();
       this.resetEmotion();
       this.callActive ? this.stateMachine.toListening() : this.stateMachine.toIdle();
-    }
-    ackNote(id, status, text) {
-      if (id) this.receipts.set(id, status);
-      this.peerLink.send({ type: "note-ack", id, status, text: id ? undefined : text });
-    }
-    deliverNote(raw, quick = false, id) {
-      const text = String(raw || "").trim();
-      if (id && this.receipts.has(id)) return this.ackNote(id, this.receipts.get(id));
-      const status = this.callActive ? this.gemini.sendNote(text, { remember: !quick, id }) : "rejected";
-      if (status === "sent") this.stateMachine.toThinking();
-      if (!id || status !== "sent") this.ackNote(id, status, text);
     }
     restartCall() {
       if (this.callActive) return;
@@ -424,45 +393,28 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
     }
     sendRundownSync() {
       if (!this.showConfigReady) return;
-      this.peerLink.send({ type: "rundown-sync", schemaVersion: this.showConfig.schemaVersion, segments: this.showConfig.segments, quickNotes: this.showConfig.quickNotes, currentId: this.currentSegmentId, elapsed: this.segmentStarted ? Date.now() - this.segmentStarted : 0, switching: this.switching?.id });
+      this.peerLink.send({ type: "rundown-sync", schemaVersion: this.showConfig.schemaVersion, segments: this.showConfig.segments, currentId: this.currentSegmentId, elapsed: this.segmentStarted ? Date.now() - this.segmentStarted : 0, switching: this.switching?.id });
     }
     applySettings() {
-      ensureVoiceOption(this.ui.voice, this.settings.voice);
-      this.ui.voice.value = this.settings.voice;
       this.ui.userSystemPrompt.value = this.settings.userSystemPrompt || DEFAULT_USER_SYSTEM_PROMPT;
       this.ui.apiKey.value = this.settings.apiKey || "";
+      this.ui.turnUrl.value = this.settings.turn?.urls || "";
+      this.ui.turnUser.value = this.settings.turn?.username || "";
+      this.ui.turnCredential.value = this.settings.turn?.credential || "";
     }
     saveSettings() {
       this.settings = {
-        voice: this.ui.voice.value,
         userSystemPrompt: this.ui.userSystemPrompt.value.trim() || DEFAULT_USER_SYSTEM_PROMPT,
         apiKey: this.ui.apiKey.value.trim(),
-        femaleVoiceOnly: true,
+        turn: { urls: this.ui.turnUrl.value.trim(), username: this.ui.turnUser.value.trim(), credential: this.ui.turnCredential.value.trim() },
       };
       try { storeSettings(SETTINGS_KEY, this.settings, this.remember.checked); }
       catch { this.showError("瀏覽器無法更新金鑰儲存設定。"); }
     }
-    // gemini-4-live 的聲音有 2000 多種，按需向 Voices API 載入，依語言挑選。
-    async loadVoiceList() {
-      const button = this.ui.loadVoices;
-      button.disabled = true;
-      button.textContent = "載入中…";
-      try {
-        const result = await populateVoiceControls({ apiKey: this.ui.apiKey.value.trim(), voiceSelect: this.ui.voice, languageSelect: this.ui.voiceLang });
-        this.saveSettings();
-        this.refreshBackup();
-        this.showToast(`已載入 ${result.count} 種聲音（${result.languages} 種語言）。`);
-      } catch (error) {
-        this.showError(error.message || "聲音清單載入失敗。", true);
-      } finally {
-        button.disabled = false;
-        button.textContent = "載入清單";
-      }
-    }
     collectConfig() {
       const apiKey = this.ui.apiKey.value.trim();
       const userSystemPrompt = this.ui.userSystemPrompt.value.trim() || DEFAULT_USER_SYSTEM_PROMPT;
-      return { apiKey, voice: this.ui.voice.value, userSystemPrompt };
+      return { apiKey, userSystemPrompt };
     }
     async startCall() {
       if (this.callActive || this.gemini.backupActive) return;
@@ -484,7 +436,6 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
         const sessionContext = await collectSessionContext();
         if (!this.callActive || callToken !== this.callToken) return;
         this.gemini.start({ ...config, sessionContext });
-        this.refreshBackup?.();
         this.stateMachine.toListening();
       } catch (error) {
         if (!this.callActive || callToken !== this.callToken) return;
@@ -496,7 +447,6 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
       this.stopSpeaking();
       this.switching = null;
       this.gemini.clearMemory();
-      this.receipts.clear();
       this.currentSegmentId = "";
       this.segmentStarted = 0;
       this.ui.currentSegmentLabel.textContent = "未開始";
@@ -515,7 +465,6 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
       this.lipSync.reset();
       this.resetEmotion();
       this.stateMachine.toIdle();
-      this.refreshBackup?.();
       this.updateCallButton(false);
       this.sessionStartedAt = 0;
     }
@@ -626,10 +575,13 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
       this.ui.roomCode.textContent = roomCode;
       const operatorUrl = new URL("./operator.html", location.href);
       operatorUrl.searchParams.set("room", roomCode);
-      this.ui.roomUrl.textContent = this.ui.roomUrl.href = operatorUrl.toString();
-      this.ui.qrLink.href = operatorUrl.toString();
+      // 畫面上的文字網址不含 TURN 憑證（投影出去會被看到）；QR code 與點擊連結才帶。
+      this.ui.roomUrl.textContent = operatorUrl.toString();
+      const hasTurn = this.peerLink.iceServers.length > 0;
+      if (hasTurn) operatorUrl.hash = "turn=" + encodeTurn(this.settings.turn);
+      this.ui.roomUrl.href = this.ui.qrLink.href = operatorUrl.toString();
       if (globalThis.QRCode?.toCanvas) {
-        globalThis.QRCode.toCanvas(this.ui.qrCanvas, operatorUrl.toString(), { width: 176, margin: 1 }, (error) => { if (error) this.showError("QR code 產生失敗，請直接用房號配對。"); });
+        globalThis.QRCode.toCanvas(this.ui.qrCanvas, operatorUrl.toString(), { width: hasTurn ? 264 : 176, margin: 1 }, (error) => { if (error) this.showError("QR code 產生失敗，請直接用房號配對。"); });
       }
     }
     setPairPanelVisible(visible) {
@@ -686,7 +638,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
     const byId = (id) => document.getElementById(id);
     return {
       avatarCanvas: byId("avatarCanvas"), stageVisual: byId("stageVisual"), modelStatus: byId("modelStatus"), stageCard: byId("stageCard"), avatarStateLabel: byId("avatarStateLabel"), stageStateCopy: byId("stageStateCopy"), outputLevelValue: byId("outputLevelValue"), outputLevelBar: byId("outputLevelBar"), currentSegmentLabel: byId("currentSegmentLabel"),
-      startCall: byId("startCall"), callButtonIcon: byId("callButtonIcon"), callButtonLabel: byId("callButtonLabel"), settingsButton: byId("settingsButton"), settingsDialog: byId("settingsDialog"), closeSettings: byId("closeSettings"), connectionBadge: byId("connectionBadge"), settingsForm: byId("settingsForm"), apiKey: byId("apiKey"), toggleKey: byId("toggleKey"), voice: byId("voice"), voiceLang: byId("voiceLang"), loadVoices: byId("loadVoices"), userSystemPrompt: byId("userSystemPrompt"), sessionClock: byId("sessionClock"), toastRegion: byId("toastRegion"),
+      startCall: byId("startCall"), callButtonIcon: byId("callButtonIcon"), callButtonLabel: byId("callButtonLabel"), settingsButton: byId("settingsButton"), settingsDialog: byId("settingsDialog"), closeSettings: byId("closeSettings"), connectionBadge: byId("connectionBadge"), settingsForm: byId("settingsForm"), apiKey: byId("apiKey"), toggleKey: byId("toggleKey"), turnUrl: byId("turnUrl"), turnUser: byId("turnUser"), turnCredential: byId("turnCredential"), userSystemPrompt: byId("userSystemPrompt"), sessionClock: byId("sessionClock"), toastRegion: byId("toastRegion"),
       pairPanel: byId("pairPanel"), roomCode: byId("roomCode"), roomUrl: byId("roomUrl"), qrCanvas: byId("qrCanvas"), qrLink: byId("qrLink"), peerBadge: byId("peerBadge"),
       pipButton: byId("pipButton"),
     };

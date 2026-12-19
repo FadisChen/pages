@@ -8,7 +8,6 @@ import { collectSessionContext } from "./session-context.js";
 import { mergePartial, normalizeTranscript } from "./transcript.js";
 import { DEFAULT_SHOW_CONFIG, loadShowConfig } from "./show-config.js";
 import { readSettings, storeSettings } from "./host-settings.js";
-import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice-list.js";
 
 // 這個檔案是 web/Avatar/app.js 的分支版本：沿用同一套 Luna / Gemini Live / Lip Sync 架構，
 // 但把「使用者開麥克風、伺服器自動偵測講話起訖」改成「工作人員按住按鈕才送話（push-to-talk）」，
@@ -20,7 +19,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
 
   const SETTINGS_KEY = "year-end-party.host.settings.v1";
   const STATE_COPY = Object.freeze({ idle: "按住「按住說話」就能對她下指令", listening: "正在聽工作人員說話", thinking: "讓我想一下", speaking: "主持詞正在變成表情", interrupted: "收到，請繼續說" });
-  const DEFAULT_USER_SETTINGS = Object.freeze({ voice: DEFAULT_VOICE, userSystemPrompt: DEFAULT_USER_SYSTEM_PROMPT, apiKey: "" });
+  const DEFAULT_USER_SETTINGS = Object.freeze({ userSystemPrompt: DEFAULT_USER_SYSTEM_PROMPT, apiKey: "" });
 
   class TranscriptView {
     constructor(element) { this.element = element; this.last = new Map(); }
@@ -113,7 +112,6 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
       this.ui.settingsDialog.addEventListener("click", (event) => { if (event.target === this.ui.settingsDialog) this.closeSettings(); });
       this.ui.toggleKey.addEventListener("click", () => { const visible = this.ui.apiKey.type === "text"; this.ui.apiKey.type = visible ? "password" : "text"; this.ui.toggleKey.textContent = visible ? "show" : "hide"; });
       this.ui.settingsForm.addEventListener("input", () => this.saveSettings());
-      this.ui.loadVoices.addEventListener("click", () => this.loadVoiceList());
       this.ui.textForm.addEventListener("submit", (event) => { event.preventDefault(); this.sendText(); });
       this.bindPtt();
       this.bus.on("avatar.loading", ({ progress }) => { this.ui.modelStatus.textContent = `Luna / ${progress > 0 ? `${Math.round(progress * 100)}%` : "LOADING"}`; });
@@ -203,41 +201,21 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
       for (const button of this.ui.rundownBar.querySelectorAll?.("button") || []) button.classList.toggle("is-active", button.dataset.segment === this.currentSegmentId);
     }
     applySettings() {
-      ensureVoiceOption(this.ui.voice, this.settings.voice);
-      this.ui.voice.value = this.settings.voice;
       this.ui.userSystemPrompt.value = this.settings.userSystemPrompt || DEFAULT_USER_SYSTEM_PROMPT;
       this.ui.apiKey.value = this.settings.apiKey || "";
     }
     saveSettings() {
       this.settings = {
-        voice: this.ui.voice.value,
         userSystemPrompt: this.ui.userSystemPrompt.value.trim() || DEFAULT_USER_SYSTEM_PROMPT,
         apiKey: this.ui.apiKey.value.trim(),
-        femaleVoiceOnly: true,
       };
       try { storeSettings(SETTINGS_KEY, this.settings, this.remember.checked); }
       catch { this.showError("瀏覽器無法更新金鑰儲存設定。"); }
     }
-    // gemini-4-live 的聲音有 2000 多種，按需向 Voices API 載入，依語言挑選。
-    async loadVoiceList() {
-      const button = this.ui.loadVoices;
-      button.disabled = true;
-      button.textContent = "載入中…";
-      try {
-        const result = await populateVoiceControls({ apiKey: this.ui.apiKey.value.trim(), voiceSelect: this.ui.voice, languageSelect: this.ui.voiceLang });
-        this.saveSettings();
-        this.addSystem(`已載入 ${result.count} 種聲音（${result.languages} 種語言）。`, false);
-      } catch (error) {
-        this.showError(error.message || "聲音清單載入失敗。", true);
-      } finally {
-        button.disabled = false;
-        button.textContent = "載入清單";
-      }
-    }
     collectConfig() {
       const apiKey = this.ui.apiKey.value.trim();
       const userSystemPrompt = this.ui.userSystemPrompt.value.trim() || DEFAULT_USER_SYSTEM_PROMPT;
-      return { apiKey, voice: this.ui.voice.value, userSystemPrompt };
+      return { apiKey, userSystemPrompt };
     }
     async startCall() {
       if (this.callActive) return;
@@ -370,7 +348,7 @@ import { DEFAULT_VOICE, ensureVoiceOption, populateVoiceControls } from "./voice
     const byId = (id) => document.getElementById(id);
     return {
       avatarCanvas: byId("avatarCanvas"), stageVisual: byId("stageVisual"), modelStatus: byId("modelStatus"), stageCard: byId("stageCard"), avatarStateLabel: byId("avatarStateLabel"), stageStateCopy: byId("stageStateCopy"), outputLevelValue: byId("outputLevelValue"), outputLevelBar: byId("outputLevelBar"), waveform: byId("waveform"),
-      startCall: byId("startCall"), callButtonIcon: byId("callButtonIcon"), callButtonLabel: byId("callButtonLabel"), settingsButton: byId("settingsButton"), settingsDialog: byId("settingsDialog"), closeSettings: byId("closeSettings"), connectionBadge: byId("connectionBadge"), transcript: byId("transcript"), textForm: byId("textForm"), textInput: byId("textInput"), settingsForm: byId("settingsForm"), apiKey: byId("apiKey"), toggleKey: byId("toggleKey"), voice: byId("voice"), voiceLang: byId("voiceLang"), loadVoices: byId("loadVoices"), userSystemPrompt: byId("userSystemPrompt"), sessionClock: byId("sessionClock"), toastRegion: byId("toastRegion"),
+      startCall: byId("startCall"), callButtonIcon: byId("callButtonIcon"), callButtonLabel: byId("callButtonLabel"), settingsButton: byId("settingsButton"), settingsDialog: byId("settingsDialog"), closeSettings: byId("closeSettings"), connectionBadge: byId("connectionBadge"), transcript: byId("transcript"), textForm: byId("textForm"), textInput: byId("textInput"), settingsForm: byId("settingsForm"), apiKey: byId("apiKey"), toggleKey: byId("toggleKey"), userSystemPrompt: byId("userSystemPrompt"), sessionClock: byId("sessionClock"), toastRegion: byId("toastRegion"),
       pttButton: byId("pttButton"), pttLabel: byId("pttLabel"), rundownBar: byId("rundownBar"), currentSegmentLabel: byId("currentSegmentLabel"),
     };
   }

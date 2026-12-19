@@ -151,13 +151,10 @@ body.stage-pip-body .stage-visual { position: fixed; inset: 0; }
 .field-group label small { color: var(--faint); font-size: 7px; font-weight: 400; }
 .input-with-action { display: flex; }
 .input-with-action input { width: 100%; border-radius: 8px 0 0 8px; }
-.settings-form .input-with-action select { border-radius: 8px 0 0 8px; }
-.input-with-action #loadVoices { width: 64px; }
 .input-with-action button { width: 49px; flex: 0 0 auto; border: 1px solid var(--line); border-left: 0; border-radius: 0 8px 8px 0; color: var(--muted); background: var(--panel-strong); font-size: 8px; text-transform: uppercase; }
-.settings-form input, .settings-form select { width: 100%; height: 37px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: rgba(255,253,248,.84); font-size: 11px; }
+.settings-form input { width: 100%; height: 37px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: rgba(255,253,248,.84); font-size: 11px; }
 .settings-form input::placeholder { color: var(--faint); }
 .settings-form textarea { width: 100%; min-height: 180px; padding: 10px 11px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: rgba(255,253,248,.84); font-size: 11px; resize: vertical; line-height: 1.65; }
-.settings-form select { appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--faint) 50%), linear-gradient(135deg, var(--faint) 50%, transparent 50%); background-position: calc(100% - 12px) 15px, calc(100% - 8px) 15px; background-repeat: no-repeat; background-size: 4px 4px, 4px 4px; }
 
 .toast-region { position: fixed; z-index: 20; right: 25px; bottom: 25px; width: min(340px, calc(100vw - 36px)); display: grid; gap: 8px; pointer-events: none; }
 .toast { padding: 12px 14px; border: 1px solid rgba(182,95,103,.25); border-radius: 9px; color: #6f3d42; background: #fff7f4; box-shadow: var(--shadow); font-size: 11px; line-height: 1.5; animation: toast-in .3s ease both; }
@@ -187,8 +184,11 @@ body.stage-pip-body .stage-visual { position: fixed; inset: 0; }
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
 
-#backupGrid { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; }
-#backupGrid button, #unpair, #stopLocal { padding:9px 12px; color:var(--ink); border:1px solid var(--line); border-radius:8px; background:var(--paper); cursor:pointer; }
-#backupGrid button:disabled { opacity:.5; }
-#backupDownloads { display:flex; flex-wrap:wrap; gap:8px 14px; margin-bottom:12px; }
-#backupDownloads a { color:var(--ink); font-size:14px; padding:5px 0; }
+.button-row { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+.button-row:empty { display:none; }
+.secondary-button { padding:9px 12px; color:var(--ink); border:1px solid var(--line); border-radius:8px; background:var(--paper); font-size:11px; cursor:pointer; }
+.field-group > .secondary-button { margin-top:8px; }
+.field-group input + label { margin-top:10px; }
+.field-group .check-label { justify-content:flex-start; align-items:center; margin-top:10px; }
+.settings-form input[type="checkbox"] { width:14px; height:14px; margin:0; padding:0; accent-color:var(--matcha-dark); }
+.secondary-button:disabled { opacity:.5; }

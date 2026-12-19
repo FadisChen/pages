@@ -1,5 +1,5 @@
 import { OperatorTools } from "./operator-tools.js";
-import { createPeer } from "./webrtc-link.js";
+import { createPeer, turnServers, decodeTurn, candidateTypes } from "./webrtc-link.js";
 import { MicrophoneInput } from "./microphone.js";
 import { mergePartial, normalizeTranscript } from "./transcript.js";
 import { normalizeShowConfig } from "./show-config.js";
@@ -39,6 +39,7 @@ import { normalizeShowConfig } from "./show-config.js";
       this.buildSegmentButtons([]);
       this.bindEvents();
       this.prefillRoomCode();
+      this.turn = readTurn();
       this.setConnected(false);
     }
     prefillRoomCode() {
@@ -60,18 +61,6 @@ import { normalizeShowConfig } from "./show-config.js";
         container.append(button);
       }
     }
-    buildQuickButtons(notes) {
-      this.ui.quickGrid.innerHTML = "";
-      for (const note of notes) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "quick-button";
-        button.textContent = note.label;
-        button.disabled = true;
-        button.addEventListener("click", () => this.deliverNote(note.text, true));
-        this.ui.quickGrid.append(button);
-      }
-    }
     showConnection(status, retryIn) {
       clearInterval(this.countdownTimer);
       this.ui.connectionLabel.textContent = CONNECTION_LABELS[status] || status;
@@ -86,7 +75,6 @@ import { normalizeShowConfig } from "./show-config.js";
       this.ui.restartButton.addEventListener("click", () => { if (this.dataConn?.open) this.dataConn.send({ type: "restart" }); });
       this.ui.disconnectButton.addEventListener("click", () => this.teardown("已離線，隨時可以重新連線。"));
       this.ui.stopButton.addEventListener("click", () => { if (this.dataConn?.open) this.dataConn.send({ type: "stop" }); });
-      this.ui.noteForm.addEventListener("submit", (event) => { event.preventDefault(); this.sendNote(); });
       this.bindPtt();
       window.addEventListener("blur", () => this.stopPtt());
       document.addEventListener("visibilitychange", () => { if (document.hidden) this.stopPtt(); });
@@ -111,6 +99,7 @@ import { normalizeShowConfig } from "./show-config.js";
       const roomCode = this.ui.roomInput.value.trim();
       if (!roomCode) { this.showError("請輸入投影端顯示的房號。"); return; }
       this.cancelRetry.hidden = false;
+      this.ui.diagnosis.hidden = true;
       this.ui.connectButton.disabled = true;
       this.ui.connectButton.textContent = "連線中…";
       clearTimeout(this.retryTimer);
@@ -129,9 +118,11 @@ import { normalizeShowConfig } from "./show-config.js";
         });
         if (token !== this.connectToken) return;
         this.pairTimer = setTimeout(() => {
-          if (token === this.connectToken && !this.paired) this.teardown("配對逾時，請確認兩端網路與版本。", { retry: true });
+          if (token !== this.connectToken || this.paired) return;
+          this.diagnose();
+          this.teardown("配對逾時，請確認兩端網路與版本。", { retry: true });
         }, 15000);
-        if (!this.peer) this.peer = createPeer(undefined);
+        if (!this.peer) this.peer = createPeer(undefined, turnServers(this.turn));
         await this.waitForPeerOpen();
         if (token !== this.connectToken) return;
         this.attachPeerHandlers();
@@ -146,6 +137,7 @@ import { normalizeShowConfig } from "./show-config.js";
         }
         const conn = this.peer.connect(roomCode, { reliable: true, metadata: { token: this.ownerToken } });
         this.dataConn = conn;
+        this.peerConnection = conn.peerConnection; // 失敗時 PeerJS 會清掉 conn 上的參照，先留著做診斷
         conn.on("data", data => {
           if (this.dataConn !== conn) return;
           if (data?.type === "pair-rejected") {
@@ -160,11 +152,11 @@ import { normalizeShowConfig } from "./show-config.js";
             this.reconnectRoom = roomCode;
             this.retries = 0;
             this.setConnected(true);
-            this.tools.connected(roomCode);
+            this.tools.connected();
           } else if (this.paired) this.handleStageData(data);
         });
         conn.on("close", () => { if (this.dataConn === conn) this.teardown("與投影端的連線已中斷。", { retry: true }); });
-        conn.on("error", (error) => { if (this.dataConn === conn) this.teardown(`連線發生問題：${error?.message || error}`, { retry: true }); });
+        conn.on("error", (error) => { if (this.dataConn !== conn) return; if (!this.paired) this.diagnose(); this.teardown(`連線發生問題：${error?.message || error}`, { retry: true }); });
       } catch (error) {
         if (token === this.connectToken) this.teardown(error?.message || "無法連線。", { retry: true });
       }
@@ -200,7 +192,7 @@ import { normalizeShowConfig } from "./show-config.js";
     handleStageData(message) {
       if (!message || typeof message !== "object") return;
       if (message.type === "pong") { this.tools.pong(message); return; }
-      if (message.type === "show-ended") { this.tools.reset(); this.resetTranscript(); return; }
+      if (message.type === "show-ended") { this.resetTranscript(); return; }
       if (message.type === "status") { this.ui.stateLabel.textContent = STATE_LABELS[message.state] || message.state; return; }
       if (message.type === "connection") {
         this.geminiStatus = message.status;
@@ -211,17 +203,15 @@ import { normalizeShowConfig } from "./show-config.js";
       }
       if (message.type === "rundown-sync") {
         try {
-          const config = normalizeShowConfig({ schemaVersion: message.schemaVersion, segments: message.segments, quickNotes: message.quickNotes });
+          const config = normalizeShowConfig({ schemaVersion: message.schemaVersion, segments: message.segments });
           this.showConfig = config;
           this.buildSegmentButtons(config.segments);
-          this.buildQuickButtons(config.quickNotes);
           this.switching = message.switching;
           this.markSegmentActive(message.currentId || "", message.elapsed);
           this.updateControls();
         } catch (error) {
           this.showConfig = null;
           this.buildSegmentButtons([]);
-          this.buildQuickButtons([]);
           this.updateControls();
           this.showError(`投影端活動設定無效：${error.message}`);
         }
@@ -236,11 +226,10 @@ import { normalizeShowConfig } from "./show-config.js";
       if (message.type === "segment-ack") {
         this.switching = message.status === "switching";
         if (message.status === "sent") this.markSegmentActive(message.id, message.elapsed);
-        if (message.status === "failed") this.showError("切換未完成，請確認連線及備註播放狀態。");
+        if (message.status === "failed") this.showError("切換未完成，請確認連線狀態。");
         this.updateControls();
         return;
       }
-      if (message.type === "note-ack") { this.tools.ack(message.id, message.status); return; }
       if (message.type === "notice") this.showError(message.text);
     }
     resetTranscript() {
@@ -282,18 +271,6 @@ import { normalizeShowConfig } from "./show-config.js";
       for (const button of this.ui.segmentGrid.querySelectorAll("button")) button.classList.toggle("is-active", button.dataset.segment === id);
       this.ui.currentSegmentLabel.textContent = this.showConfig?.segments.find((segment) => segment.id === id)?.label || "未開始";
     }
-    sendNote() {
-      const text = this.ui.noteInput.value.trim();
-      if (!text || !this.canSendNote() || this.pttActive) return;
-      this.deliverNote(text);
-      this.ui.noteInput.value = "";
-    }
-    deliverNote(text, quick = false, rows) {
-      if (!this.canSendNote() || this.pttActive) return;
-      const message = { type: "note", id: crypto.randomUUID(), text, ...(quick && { quick: true }) }; // 快捷台詞不列入本場紀錄
-      this.tools.track(message.id, text, rows);
-      this.dataConn.send(message);
-    }
     setConnected(connected) {
       this.cancelRetry.hidden = true;
       this.ui.pairPanel.hidden = connected;
@@ -302,17 +279,11 @@ import { normalizeShowConfig } from "./show-config.js";
       this.ui.connectButton.disabled = false;
       this.ui.connectButton.textContent = "連線";
     }
-    canSendNote() {
-      // 重連中也能送備註：投影端會排隊補送。
-      return Boolean(!this.backupActive && this.dataConn?.open && ["connected", "connecting", "reconnecting"].includes(this.geminiStatus));
-    }
     updateControls() {
       const ready = Boolean(this.dataConn?.open && this.geminiStatus === "connected");
       this.ui.pttButton.disabled = !ready || !!this.switching || !!this.backupActive;
       this.tools.timing();
       for (const button of this.ui.segmentGrid.querySelectorAll("button")) button.disabled = !this.canSwitch();
-      this.ui.noteInput.disabled = !this.canSendNote();
-      for (const button of this.ui.quickGrid.querySelectorAll("button")) button.disabled = !this.canSendNote();
       this.ui.stopButton.disabled = !this.dataConn?.open;
       this.ui.restartButton.hidden = !(this.dataConn?.open && ["failed", "offline"].includes(this.geminiStatus));
     }
@@ -333,7 +304,6 @@ import { normalizeShowConfig } from "./show-config.js";
       this.peer = null;
       this.showConfig = null;
       this.buildSegmentButtons([]);
-      this.buildQuickButtons([]);
       this.markSegmentActive("");
       try { conn?.close(); } catch (_) {}
       try { peer?.destroy(); } catch (_) {}
@@ -355,6 +325,17 @@ import { normalizeShowConfig } from "./show-config.js";
       this.ui.roomInput.value = this.reconnectRoom;
       this.retryTimer = setTimeout(() => this.connect(), delay);
     }
+    // 配對失敗時把雙方的 ICE 候選類型留在畫面上，方便判斷是 mDNS、網路隔離還是缺 TURN。
+    diagnose() {
+      const pc = this.peerConnection;
+      if (!pc) return;
+      const remote = pc.remoteDescription?.sdp;
+      this.ui.diagnosis.textContent = remote
+        ? "P2P 打不通：手機 " + candidateTypes(pc.localDescription?.sdp) + "，投影端 " + candidateTypes(remote) + "，" + (turnServers(this.turn).length ? "已設定 TURN" : "未設定 TURN")
+        : "投影端沒有回應：請確認房號，以及投影端頁面仍開著。";
+      this.ui.diagnosis.hidden = false;
+      console.warn(this.ui.diagnosis.textContent);
+    }
     showError(message) {
       const toast = document.createElement("div");
       toast.className = "toast";
@@ -364,15 +345,24 @@ import { normalizeShowConfig } from "./show-config.js";
     }
   }
 
+  // QR code 網址的 #turn= 帶 TURN 設定；存進 sessionStorage 供重新整理後沿用。
+  function readTurn() {
+    const key = "nami.operator.turn";
+    const fromHash = new URLSearchParams(location.hash.slice(1)).get("turn");
+    try {
+      if (fromHash) sessionStorage.setItem(key, fromHash);
+      return decodeTurn(fromHash || sessionStorage.getItem(key));
+    } catch { return decodeTurn(fromHash); }
+  }
+
   function collectUI() {
     const byId = (id) => document.getElementById(id);
     return {
       pairPanel: byId("pairPanel"), connectForm: byId("connectForm"), roomInput: byId("roomInput"), connectButton: byId("connectButton"),
       controlPanel: byId("controlPanel"), disconnectButton: byId("disconnectButton"), restartButton: byId("restartButton"),
       stateLabel: byId("stateLabel"), connectionLabel: byId("connectionLabel"),
-      segmentGrid: byId("segmentGrid"), quickGrid: byId("quickGrid"), stopButton: byId("stopButton"), currentSegmentLabel: byId("currentSegmentLabel"),
+      segmentGrid: byId("segmentGrid"), diagnosis: byId("diagnosis"), stopButton: byId("stopButton"), currentSegmentLabel: byId("currentSegmentLabel"),
       pttButton: byId("pttButton"), pttLabel: byId("pttLabel"), levelBar: byId("levelBar"),
-      noteForm: byId("noteForm"), noteInput: byId("noteInput"),
       lastHeard: byId("lastHeard"), lastReply: byId("lastReply"),
       toastRegion: byId("toastRegion"),
     };

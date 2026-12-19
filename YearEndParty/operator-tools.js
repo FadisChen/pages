@@ -1,13 +1,6 @@
 import { BACKUPS } from "./webrtc-link.js";
 
 const byId = id => document.getElementById(id);
-const labels = {
-  pending: "等待確認", unknown: "未確認，請核對後再決定是否重送", queued: "排隊中",
-  sent: "已送至 Gemini", playing: "播放中", finished: "本輪結束",
-  interrupted: "已中斷", rejected: "未送出", cancelled: "已取消",
-};
-const uncertain = new Set(["pending", "queued", "sent", "playing", "unknown"]);
-
 function action(container, label, handler) {
   const button = document.createElement("button");
   button.type = "button";
@@ -20,7 +13,6 @@ function action(container, label, handler) {
 export class OperatorTools {
   constructor(app) {
     this.app = app;
-    this.records = new Map();
     this.backups = new Map();
     for (const [id, label] of Object.entries(BACKUPS)) {
       const button = action(byId("rescue"), label, () => {
@@ -31,8 +23,6 @@ export class OperatorTools {
     }
     byId("prevSegment").onclick = () => this.move(-1);
     byId("nextSegment").onclick = () => this.move(1);
-    byId("preview").onclick = () => this.preview();
-    for (const field of ["award", "names"]) byId(field).oninput = () => byId("winners").replaceChildren();
     document.addEventListener("visibilitychange", () => { if (!document.hidden) this.wake(); });
     setInterval(() => this.tick(), 1000);
   }
@@ -45,13 +35,8 @@ export class OperatorTools {
       lock.onrelease = () => { if (this.lock === lock) this.lock = null; };
     } catch { /* The status line shows when wake lock is unavailable. */ }
   }
-  connected(room) {
-    if (this.room && this.room !== room) this.reset();
-    this.room = room;
+  connected() {
     this.wake();
-    for (const [id, record] of this.records) {
-      if (uncertain.has(record.status)) this.app.dataConn.send({ type: "note-query", id });
-    }
     this.lastPong = Date.now();
     this.ping();
   }
@@ -60,7 +45,6 @@ export class OperatorTools {
     this.lock = null;
     this.rtt = undefined;
     for (const button of this.backups.values()) button.disabled = true;
-    for (const [id, record] of this.records) if (uncertain.has(record.status)) this.ack(id, "unknown");
   }
   ping() {
     const app = this.app;
@@ -107,59 +91,5 @@ export class OperatorTools {
     byId("prevSegment").disabled = !app.canSwitch() || index < 1;
     byId("nextSegment").disabled = !app.canSwitch() || !list[index + 1];
   }
-  reset() {
-    this.records.clear();
-    byId("records").replaceChildren();
-    byId("receipts").hidden = true;
-    byId("award").value = byId("names").value = "";
-    byId("winners").replaceChildren();
-    this.app.ui.noteInput.value = "";
-  }
-  track(id, text, rows) {
-    const line = document.createElement("p");
-    byId("records").prepend(line);
-    byId("receipts").hidden = false;
-    this.records.set(id, { text, line, rows });
-    this.ack(id, "pending");
-    setTimeout(() => { if (this.records.get(id)?.status === "pending") this.ack(id, "unknown"); }, 5000);
-  }
-  ack(id, status) {
-    const record = this.records.get(id);
-    if (!record || !Object.hasOwn(labels, status)) return;
-    record.status = status;
-    record.line.textContent = labels[status] + " · " + record.text;
-    if (["unknown", "rejected", "interrupted", "cancelled"].includes(status)) {
-      action(record.line, "複製回輸入框", () => {
-        if (!this.app.ui.noteInput.value || confirm("取代目前草稿？")) this.app.ui.noteInput.value = record.text;
-      });
-    }
-    for (const row of record.rows || []) {
-      row.status = status;
-      row.info.textContent = row.name + " · " + labels[status];
-    }
-  }
-  preview() {
-    const award = byId("award").value.trim();
-    const names = byId("names").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-    if (!award || !names.length) return this.app.showError("請填寫獎項與名單。");
-    const box = byId("winners");
-    box.textContent = award + " · 共 " + names.length + " 位";
-    const rows = names.map(name => {
-      const info = document.createElement("span");
-      info.textContent = name + " · 尚未送出";
-      const row = { name, info };
-      const line = document.createElement("div");
-      line.append(info);
-      action(line, "播報", () => announce([row]));
-      box.append(line);
-      return row;
-    });
-    const announce = selected => {
-      if (!this.app.canSendNote() || this.app.pttActive) return this.app.showError("請確認連線並結束收音。");
-      if (selected.some(row => row.status) && !confirm("包含已操作的姓名，確定重新播報？")) return;
-      this.app.deliverNote("請依序逐字播報以下獎項與姓名，不增減名單，括號只提示讀音，不念出。\n" +
-        award + "\n" + selected.map(row => row.name).join("\n"), false, selected);
-    };
-    action(box, "整批播報", () => announce(rows));
-  }
+
 }

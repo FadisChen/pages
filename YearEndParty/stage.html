@@ -71,27 +71,38 @@
           </section>
 
           <section class="dialog-section">
-            <button id="unpair" type="button">解除手機配對</button>
-            <h3>開場檢查與救場語音</h3>
+            <p class="panel-hint" id="directStatus" aria-live="polite"></p>
+            <div class="button-row">
+              <button type="button" class="secondary-button" id="allowDirect">允許區網直連</button>
+              <button type="button" class="secondary-button" id="unpair">解除手機配對</button>
+            </div>
+          </section>
+
+          <section class="dialog-section">
+            <h3>救場語音</h3>
             <p id="checks" class="panel-hint" aria-live="polite"></p>
-            <p class="panel-hint">先點一段試音，確認音響可聽見。救場會停止目前語音並取消排隊備註。</p>
-            <button type="button" id="generateBackup">用 Gemini TTS 產生五段語音</button>
-            <p class="panel-hint">每次產生會發出五次 API 請求，可能計費。通話中使用本場聲線，其他時間使用下方選擇的聲線。音檔快取於本機瀏覽器。</p>
-            <p id="ttsStatus" role="status"></p>
-            <div id="backupGrid"></div>
-            <div id="backupDownloads" aria-label="下載救場語音"></div>
-            <button type="button" id="stopLocal">停止播放</button>
+            <p class="panel-hint">開場前逐段試音，確認音響可聽見。播放救場語音會停止目前語音。</p>
+            <p class="panel-hint" id="backupStatus" role="status"></p>
+            <div id="backupGrid" class="button-row"></div>
+            <div class="button-row"><button type="button" class="secondary-button" id="stopLocal">停止播放</button></div>
           </section>
           <form id="settingsForm" class="settings-form">
             <div class="field-group">
               <label for="apiKey">Gemini API key <small>預設僅此分頁</small></label>
               <div class="input-with-action"><input id="apiKey" name="apiKey" type="password" placeholder="貼上 AIza… 金鑰" autocomplete="off" spellcheck="false"><button type="button" id="toggleKey" aria-label="顯示或隱藏 API key">show</button></div>
-              <label><input type="checkbox" id="rememberKey"> 在此瀏覽器記住金鑰</label>
-              <button type="button" id="clearKey">清除已儲存金鑰</button>
+              <label class="check-label"><input type="checkbox" id="rememberKey"> 在此瀏覽器記住金鑰</label>
+              <button type="button" class="secondary-button" id="clearKey">清除已儲存金鑰</button>
               <p class="field-hint">共用電腦請勿勾選。清除後已建立的通話仍會使用原金鑰，請結束對話。</p>
             </div>
-            <div class="field-group"><label for="voice">Voice</label><select id="voice" name="voice"><option value="zephyr">Zephyr</option><option value="kore">Kore</option><option value="leda">Leda</option><option value="aoede" selected>Aoede</option><option value="callirrhoe">Callirrhoe</option><option value="autonoe">Autonoe</option><option value="despina">Despina</option><option value="erinome">Erinome</option><option value="laomedeia">Laomedeia</option><option value="achernar">Achernar</option><option value="gacrux">Gacrux</option><option value="vindemiatrix">Vindemiatrix</option><option value="sulafat">Sulafat</option></select></div>
-            <div class="field-group"><label for="voiceLang">聲音語言 <small>只列女聲</small></label><div class="input-with-action"><select id="voiceLang" aria-label="聲音語言"><option value="">尚未載入</option></select><button type="button" id="loadVoices">載入清單</button></div><p class="field-hint">需先填 API key；載入完整女聲清單後先選語言，再從上方 Voice 挑選，下次連線生效。</p></div>
+            <div class="field-group">
+              <label for="turnUrl">TURN 伺服器 <small>選填，手機連不上時才需要</small></label>
+              <input id="turnUrl" type="text" placeholder="turn:your-host:3478" autocomplete="off" spellcheck="false">
+              <label for="turnUser">TURN 帳號</label>
+              <input id="turnUser" type="text" autocomplete="off" spellcheck="false">
+              <label for="turnCredential">TURN 密碼</label>
+              <input id="turnCredential" type="password" autocomplete="off">
+              <p class="field-hint">只存在這台瀏覽器。改完請重新整理投影端並用手機重新掃 QR code；手動輸入房號不會帶到 TURN。</p>
+            </div>
             <div class="field-group"><label for="userSystemPrompt">主持人設定 <small>下次連線生效</small></label><textarea id="userSystemPrompt" name="userSystemPrompt" rows="6" spellcheck="false"></textarea><p class="field-hint">可調整 Luna 的主持風格與個性；環節流程、工具使用規則由程式固定，不會顯示在這裡。</p></div>
           </form>
         </div>

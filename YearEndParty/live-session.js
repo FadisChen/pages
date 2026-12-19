@@ -1,8 +1,7 @@
 import { AVATAR_EMOTION_TOOL, createAvatarToolResponse, normalizeAvatarEmotion } from "./avatar-emotions.js";
 import { AVATAR_GESTURE_TOOL, normalizeAvatarGesture } from "./avatar-gestures.js";
 import { normalizeTranscript } from "./transcript.js";
-import { DEFAULT_VOICE } from "./voice-list.js";
-import { GEMINI_LIVE_MODEL, buildSystemInstruction } from "./host-config.js";
+import { GEMINI_LIVE_MODEL, LIVE_VOICE, buildSystemInstruction } from "./host-config.js";
 
 const WS_BASE = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 const AUDIO_OUTPUT_RATE = 24000;
@@ -77,7 +76,7 @@ class GeminiLiveClient {
   }
   start(config) {
     this.disconnect(false);
-    this.config = { ...config, voice: String(config.voice || DEFAULT_VOICE).trim() || DEFAULT_VOICE };
+    this.config = { ...config };
     this.stopped = false;
     this.failures = 0;
     this.suppressAudio = false;
@@ -182,7 +181,7 @@ class GeminiLiveClient {
   }
   setupMessage() {
     const generationConfig = { responseModalities: ["AUDIO"] };
-    generationConfig.speechConfig = { voiceConfig: { prebuiltVoiceConfig: { voiceName: this.config.voice || DEFAULT_VOICE } } };
+    generationConfig.speechConfig = { voiceConfig: { prebuiltVoiceConfig: { voiceName: LIVE_VOICE } } };
     const setup = {
       model: `models/${GEMINI_LIVE_MODEL}`,
       generationConfig,
