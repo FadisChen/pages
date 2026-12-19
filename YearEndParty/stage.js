@@ -297,7 +297,8 @@ import { readSettings, storeSettings } from "./host-settings.js";
         if (status === "failed" && this.callActive) this.abortCall();
         this.setConnectionStatus(status, retryIn);
       });
-      this.bus.on("gemini.connected", ({ model }) => { this.setConnectionStatus("connected"); this.stateMachine.toListening(); this.showToast(`已連上 ${model.replace("-preview", "")}。`); });
+      // 不在投影畫面跳出模型名稱提示（每次切換環節都會重連，觀眾會看到）；狀態只留在角落徽章與手機端。
+      this.bus.on("gemini.connected", () => { this.setConnectionStatus("connected"); this.stateMachine.toListening(); });
       this.bus.on("gemini.disconnected", () => this.setConnectionStatus("offline"));
       this.bus.on("gemini.error", (error) => this.showError(error.message));
       this.bus.on("gemini.input-start", () => { this.audioPlayer.stop(); this.lipSync.reset(); });
