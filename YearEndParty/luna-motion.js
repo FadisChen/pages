@@ -254,8 +254,8 @@ export class LunaMesh {
   }
 }
 
-/** Amused and surprised keep their own talking frames: neutral lips over a wide smile would double the mouth. */
-export const OWN_TALK = Object.freeze(["amused", "surprised"]);
+/** Surprised keeps its own round talking mouth; every other face speaks with the shared lips. */
+export const OWN_TALK = Object.freeze(["surprised"]);
 
 /** The face to show over the reply's own emotion, as in Deskmate's AvatarLogic. */
 export function selectFace({ emotion, shy, searching, listening, speaking }) {
@@ -267,16 +267,11 @@ export function selectFace({ emotion, shy, searching, listening, speaking }) {
 
 const MOUTH_SIZES = ["small", "mid", "large"];
 
-/** The widest lip shape a face opens to: the large smile reads as a laugh, not Luna's soft smile. */
-export function mouthLimit(face) {
-  return face === "amused" ? 2 : 3;
-}
-
-// The wide smiles share one closed mouth, so they share its speech frames; surprised keeps its round one.
+// Surprised keeps its round mouth; every other face uses the shared lips.
 export function selectMouth(face, shape) {
   if (!shape) return null;
-  const prefix = face === "surprised" ? face : OWN_TALK.includes(face) ? "smile" : "mouth";
-  return `${prefix}_${MOUTH_SIZES[Math.min(shape, mouthLimit(face)) - 1]}`;
+  const prefix = face === "surprised" ? face : "mouth";
+  return `${prefix}_${MOUTH_SIZES[shape - 1]}`;
 }
 
 const SHAPE_UP = [0.12, 0.35, 0.65];

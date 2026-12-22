@@ -2,7 +2,7 @@
 export function checkAvatar(app) {
   const { avatar, bus } = app;
   const check = (ok, message) => { if (!ok) throw new Error(message); };
-  check(avatar.loaded && avatar.sprites.size === 33, "Missing Luna sprites");
+  check(avatar.loaded && avatar.sprites.size === 30, "Missing Luna sprites");
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 64;
   const context = canvas.getContext("2d");

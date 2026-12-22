@@ -826,9 +826,9 @@ function makeAvatar(bus) {
   finally { delete globalThis.OffscreenCanvas; }
 }
 
-test("Luna has all 33 images for the 11 supported emotions", () => {
+test("Luna has all 30 images for the 11 supported emotions", () => {
   assert.equal(emotions.AVATAR_EMOTIONS.length, 11);
-  assert.equal(new Set(LUNA_SPRITE_KEYS).size, 32);
+  assert.equal(new Set(LUNA_SPRITE_KEYS).size, 30);
   for (const key of LUNA_SPRITE_KEYS) {
     assert.equal(readFileSync(new URL("avatars/luna/" + key + ".webp", root)).toString("ascii", 8, 12), "WEBP");
   }
