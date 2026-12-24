@@ -75,6 +75,8 @@
         <div id="qrContent">
           <div class="qr-empty"><div><strong>選一個卡號</strong>QR Code 會在這裡出現</div></div>
         </div>
+        <button class="reset-button" id="importButton" type="button">匯入名單</button>
+        <input id="namelistFile" type="file" accept=".txt,.csv,text/plain" hidden />
         <button class="reset-button" id="resetButton" type="button">重置全部領取狀態</button>
       </aside>
     </section>
@@ -89,8 +91,10 @@
       <form id="claimForm" class="claim-form" novalidate>
         <label class="name-field" for="recipientName">
           <span>領取人姓名 / Recipient</span>
-          <input id="recipientName" name="recipientName" type="text" maxlength="40" autocomplete="name" required />
+          <input id="recipientName" name="recipientName" type="text" maxlength="40" list="recipientOptions" autocomplete="off" required />
         </label>
+        <datalist id="recipientOptions"></datalist>
+        <div class="family-picks" id="familyPicks" role="group" aria-label="同家庭快選"></div>
         <p class="name-error" id="nameError" role="alert" hidden></p>
         <div class="name-actions">
           <button class="name-cancel" id="nameCancelButton" type="button">取消</button>
@@ -111,6 +115,7 @@
     const ALL_NUMBERS = Array.from({ length: 35 }, function (_, index) { return index + 1; });
     const CARDS_STORAGE_KEY = 't-dept-bingo-card-pool-v2';
     const CLAIMED_STORAGE_KEY = 't-dept-bingo-claimed-cards-v2';
+    const NAMELIST_STORAGE_KEY = 't-dept-bingo-namelist-v1';
 
     let cards = loadCardPool();
     let claimedCards = loadClaimedCards();
@@ -118,6 +123,8 @@
     let pendingCardId = null;
     let previousSelectedCardId = null;
     let toastTimer;
+    let lastClaimedName = '';
+    let households = loadNamelist();
 
     const $ = function (selector) { return document.querySelector(selector); };
 
@@ -256,6 +263,49 @@
       }
     }
 
+    // 一行一家、逗號分隔；忽略 BOM、CRLF、行尾逗號與空項
+    function parseNamelist(text) {
+      return text
+        .replace(/^\uFEFF/, '')
+        .split('\n')
+        .map(function (line) {
+          return line.split(/[,，]/).map(function (name) { return name.trim(); }).filter(Boolean);
+        })
+        .filter(function (household) { return household.length; });
+    }
+
+    // 姓名只存在這個瀏覽器，不寫進公開的原始碼
+    function loadNamelist() {
+      try {
+        return parseNamelist(localStorage.getItem(NAMELIST_STORAGE_KEY) || '');
+      } catch (error) {
+        return [];
+      }
+    }
+
+    async function importNamelist(file) {
+      let text;
+      try {
+        text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+      } catch (error) {
+        showToast('讀取失敗，請確認檔案是 UTF-8 文字檔。');
+        return;
+      }
+      const parsed = parseNamelist(text);
+      if (!parsed.length) {
+        showToast('檔案裡沒有姓名，保留原本的名單。');
+        return;
+      }
+      households = parsed;
+      const count = parsed.flat().length;
+      try {
+        localStorage.setItem(NAMELIST_STORAGE_KEY, text);
+        showToast('已匯入 ' + count + ' 人。');
+      } catch (error) {
+        showToast('已匯入 ' + count + ' 人，但無法保存，重新整理後需再匯入。');
+      }
+    }
+
     function bytesToBase64Url(bytes) {
       let binary = '';
       bytes.forEach(function (byte) { binary += String.fromCharCode(byte); });
@@ -336,6 +386,29 @@
       return renderQr($('#qrMount'), card);
     }
 
+    // 已領取的人不列入選項；修改時保留這張卡自己的姓名
+    function renderNameOptions(cardId) {
+      const taken = new Set();
+      claimedCards.forEach(function (name, id) {
+        if (id !== cardId) taken.add(name);
+      });
+      const isFree = function (name) { return !taken.has(name); };
+
+      $('#recipientOptions').innerHTML = households.flat().filter(isFree).map(function (name) {
+        return '<option value="' + escapeHtml(name) + '"></option>';
+      }).join('');
+
+      // 已領取的卡不顯示快選，避免重開 QR 時誤蓋姓名
+      const family = claimedCards.has(cardId) ? [] : (households.find(function (household) {
+        return household.includes(lastClaimedName);
+      }) || []).filter(isFree);
+      $('#familyPicks').innerHTML = family.length
+        ? '<span>同家庭快選</span>' + family.map(function (name) {
+          return '<button type="button" data-name="' + escapeHtml(name) + '">' + escapeHtml(name) + '</button>';
+        }).join('')
+        : '';
+    }
+
     function openClaimDialog(cardId) {
       const card = cards.find(function (item) { return item.cardId === cardId; });
       if (!card) return;
@@ -350,6 +423,7 @@
       $('#recipientName').value = claimedCards.get(cardId) || '';
       $('#nameError').textContent = '';
       $('#nameError').hidden = true;
+      renderNameOptions(cardId);
       $('#nameOverlay').hidden = false;
       document.body.classList.add('name-modal-open');
       window.setTimeout(function () {
@@ -400,6 +474,7 @@
       }
 
       claimedCards.set(card.cardId, name);
+      lastClaimedName = name;
       saveClaimedCards();
       renderNumberGrid();
       renderQrPanel(card);
@@ -424,6 +499,13 @@
 
     $('#claimForm').addEventListener('submit', function (event) {
       event.preventDefault();
+      saveClaim();
+    });
+
+    $('#familyPicks').addEventListener('click', function (event) {
+      const button = event.target.closest('[data-name]');
+      if (!button) return;
+      $('#recipientName').value = button.dataset.name;
       saveClaim();
     });
 
@@ -457,6 +539,15 @@
       }
     });
 
+    $('#importButton').addEventListener('click', function () { $('#namelistFile').click(); });
+
+    $('#namelistFile').addEventListener('change', async function (event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      await importNamelist(file);
+      event.target.value = '';
+    });
+
     $('#resetButton').addEventListener('click', function () {
       if (!claimedCards.size) {
         showToast('目前沒有已領取的卡片。');
@@ -465,6 +556,7 @@
       if (!window.confirm('確定要重置全部領取狀態嗎？200 張卡將重新變成可領取。')) return;
       claimedCards = new Map();
       selectedCardId = null;
+      lastClaimedName = '';
       saveClaimedCards();
       renderNumberGrid();
       renderQrPanel(null);

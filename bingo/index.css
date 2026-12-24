@@ -767,6 +767,31 @@
       box-shadow: 4px 4px 0 rgba(29, 105, 97, .2);
     }
 
+    .family-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+    .family-picks:empty { display: none; }
+
+    .family-picks span {
+      width: 100%;
+      color: var(--ink-soft);
+      font: 800 9px/1 var(--mono);
+      letter-spacing: .13em;
+    }
+
+    .family-picks button {
+      min-height: 40px;
+      padding: 0 14px;
+      color: var(--ink);
+      border: 1px solid var(--ink);
+      background: rgba(255, 250, 240, .78);
+      font: 700 14px/1 var(--sans);
+    }
+
+    .family-picks button:hover {
+      color: var(--paper);
+      background: var(--jade);
+    }
+
     .name-error {
       min-height: 17px;
       margin: 0;
