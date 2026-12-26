@@ -187,7 +187,9 @@ class DuplicateReplyGuard {
     for (let start = this.text.indexOf(head, MIN_CHARS); start !== -1; start = this.text.indexOf(head, start + 1)) {
       const reference = this.text.slice(0, start);
       const repeated = this.text.slice(start);
-      if (repeatsFromStart(repeated, reference)) return { kind: "within-turn", start, repeated, reference };
+      if (!repeatsFromStart(repeated, reference)) continue;
+      // 講到第三遍多半是刻意的（例如帶大家喊口號），整段保留。
+      return repeated.length > reference.length ? null : { kind: "within-turn", start, repeated, reference };
     }
     return null;
   }

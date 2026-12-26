@@ -334,3 +334,10 @@ test("client: a repeat after reconnecting is played", () => {
   assert.equal(f.count("gemini.audio"), CHUNKS * 2);
   f.client.disconnect(false);
 });
+
+test("a line said three times or more in one turn is kept whole", () => {
+  for (const times of [3, 4, 5]) {
+    const chant = "恭喜發財，萬事如意，身體健康！".repeat(times);
+    assert.equal(run([...say(chant), generated, done]).text, chant);
+  }
+});
