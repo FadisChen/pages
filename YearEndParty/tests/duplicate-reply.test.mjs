@@ -64,10 +64,14 @@ test("a third copy is removed as well", () => {
   assert.equal(result.reports.length, 2);
 });
 
-test("small transcription and punctuation differences between turns still count as duplicates", () => {
-  const varied = "各位貴賓晚安 歡迎來到今天的尾牙晚會！祝大家吃的開心，玩得盡興";
-  const result = run([...say(REPLY), done, ...say(varied), done]);
-  assert.equal(result.text, REPLY);
+test("punctuation differences between turns still count as duplicates", () => {
+  assert.equal(run([...say(REPLY), done, ...say("各位貴賓晚安 歡迎來到今天的尾牙晚會！祝大家吃得開心，玩得盡興"), done]).text, REPLY);
+});
+
+test("a single different character keeps the reply", () => {
+  const changed = REPLY.replace("玩得盡興", "玩得高興");
+  assert.notEqual(changed, REPLY);
+  assert.equal(run([...say(REPLY), done, ...say(changed), done]).text, REPLY + changed);
 });
 
 test("text the client sent protects the repeated reply, also when it was sent mid-reply", () => {
@@ -136,9 +140,13 @@ test("a tail that only resembles the opening is released at generationComplete, 
   assert.deepEqual(result.steps.at(-1), [done]);
 });
 
-test("short acknowledgements are never treated as duplicates", () => {
-  const result = run([...say("好的，沒問題。"), done, ...say("好的，沒問題。"), done]);
-  assert.equal(result.text, "好的，沒問題。好的，沒問題。");
+test("a short reply repeated as a turn of its own is removed", () => {
+  assert.equal(run([...say("好的，沒問題。"), done, ...say("好的，沒問題。"), done]).text, "好的，沒問題。");
+});
+
+test("very short replies and short phrases repeated within a turn are kept", () => {
+  assert.equal(run([...say("好的。"), done, ...say("好的。"), done]).text, "好的。好的。");
+  assert.equal(run([...say("好的，沒問題。好的，沒問題。"), done]).text, "好的，沒問題。好的，沒問題。");
 });
 
 test("a tool-only turn in between does not hide the duplicate", () => {
@@ -170,12 +178,10 @@ test("an IDLE status ends the turn like turnComplete", () => {
   assert.equal(result.output.filter((message) => message === idle || message.interactionStatus).length, 2);
 });
 
-test("repeatsFromStart tolerates only the allowed number of differences", () => {
-  assert.equal(repeatsFromStart(OTHER, REPLY, 2), false);
+test("repeatsFromStart accepts only an exact repeat", () => {
+  assert.equal(repeatsFromStart(OTHER, REPLY), false);
   assert.equal(repeatsFromStart(REPLY, REPLY), true);
-  const changed = REPLY.replace("尾牙", "尾芽");
-  assert.equal(repeatsFromStart(changed, REPLY), false);
-  assert.equal(repeatsFromStart(changed, REPLY, 1), true);
+  assert.equal(repeatsFromStart(REPLY.replace("尾牙", "尾芽"), REPLY), false);
 });
 
 // ---- GeminiLiveClient ----

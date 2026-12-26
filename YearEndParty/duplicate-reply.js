@@ -1,9 +1,10 @@
-// Gemini Live 偶爾會把同一段回覆講兩次。這裡只比對逐字稿的字面，換句話說的重複不處理。
+// Gemini Live 偶爾會把同一段回覆講兩次。第二次的內容與第一次相同，
+// 所以逐字稿去掉標點後要一字不差才算重複；連續唸得獎名單時，常只差名字裡的一個字。
 // 原則：不確定就放行。寧可漏抓重複，也不能刪掉沒播過的主持詞。
-const MIN_CHARS = 12; // 去掉標點後，短於此長度的回覆不判定為重複
+const MIN_TURN_CHARS = 4; // 多講一個回合：去掉標點後，短於此長度的不判定為重複
+const MIN_WITHIN_CHARS = 12; // 同一回合內：短句常會自然重複，門檻較高
 const HEAD_CHARS = 3; // 同一回合內，開頭幾個字再次出現時開始懷疑
 const MIN_COVERAGE = 0.8; // 第二段至少要講到第一段的八成，避免誤刪結尾重提開頭的內容
-const CHARS_PER_ERROR = 12; // 多講一個回合時，每 12 個字容許逐字稿差一個字
 const REPEAT_WINDOW_MS = 1500; // 上一段播完超過這個時間才開口的不處理
 const PCM_BYTES_PER_MS = 48; // 24 kHz、16-bit、單聲道
 const MAX_WAIT_FOR_TEXT_MS = 1500; // 有語音但一直沒有逐字稿時，不再暫扣
@@ -25,34 +26,15 @@ function normalize(raw) {
 }
 
 // candidate 是否從 reference 的開頭逐字重複；reference 視為可循環，才能處理講了三次的情況。
-function repeatsFromStart(candidate, reference, allowed = 0) {
+function repeatsFromStart(candidate, reference) {
   if (!candidate) return true;
   if (!reference) return false;
-  const target = reference.repeat(Math.ceil(candidate.length / reference.length) + 1);
-  if (target.startsWith(candidate)) return true;
-  if (!allowed) return false;
-  // 只算對角線附近的編輯距離。
-  const width = allowed * 2 + 1;
-  let previous = Array.from({ length: width }, (_, index) => (index < allowed ? Infinity : index - allowed));
-  for (let row = 1; row <= candidate.length; row += 1) {
-    const current = new Array(width).fill(Infinity);
-    for (let index = 0; index < width; index += 1) {
-      const column = row + index - allowed;
-      if (column < 0) continue;
-      let best = column === 0 ? row : previous[index] + (candidate[row - 1] === target[column - 1] ? 0 : 1);
-      if (index + 1 < width) best = Math.min(best, previous[index + 1] + 1);
-      if (index > 0) best = Math.min(best, current[index - 1] + 1);
-      current[index] = best;
-    }
-    if (Math.min(...current) > allowed) return false;
-    previous = current;
-  }
-  return true;
+  return reference.repeat(Math.ceil(candidate.length / reference.length) + 1).startsWith(candidate);
 }
 
 function isDuplicate(match) {
   return Boolean(match)
-    && match.repeated.length >= MIN_CHARS
+    && match.repeated.length >= (match.kind === "within-turn" ? MIN_WITHIN_CHARS : MIN_TURN_CHARS)
     && match.repeated.length >= match.reference.length * MIN_COVERAGE;
 }
 
@@ -177,14 +159,13 @@ class DuplicateReplyGuard {
 
   // 目前講到的內容是否正在重複：先比對上一回合，再比對這一回合自己的開頭。
   findRepeat() {
-    if (this.closeToPrevious && this.previous.length >= MIN_CHARS
-      && repeatsFromStart(this.text, this.previous, Math.floor(this.text.length / CHARS_PER_ERROR))) {
+    if (this.closeToPrevious && this.previous.length >= MIN_TURN_CHARS
+      && repeatsFromStart(this.text, this.previous)) {
       return { kind: "turn", start: 0, repeated: this.text, reference: this.previous };
     }
     const head = this.text.slice(0, HEAD_CHARS);
     if (head.length < HEAD_CHARS) return null;
-    // 同一回合內必須一字不差：連續唸得獎名單時，常只差名字裡的一個字。
-    for (let start = this.text.indexOf(head, MIN_CHARS); start !== -1; start = this.text.indexOf(head, start + 1)) {
+    for (let start = this.text.indexOf(head, MIN_WITHIN_CHARS); start !== -1; start = this.text.indexOf(head, start + 1)) {
       const reference = this.text.slice(0, start);
       const repeated = this.text.slice(start);
       if (!repeatsFromStart(repeated, reference)) continue;
