@@ -1,5 +1,6 @@
 import { AVATAR_EMOTION_TOOL, createAvatarToolResponse, normalizeAvatarEmotion } from "./avatar-emotions.js";
 import { AVATAR_GESTURE_TOOL, normalizeAvatarGesture } from "./avatar-gestures.js";
+import { DuplicateReplyGuard } from "./duplicate-reply.js";
 import { normalizeTranscript } from "./transcript.js";
 import { GEMINI_LIVE_MODEL, LIVE_VOICE, buildSystemInstruction } from "./host-config.js";
 
@@ -72,6 +73,11 @@ class GeminiLiveClient {
     this.lastSentAt = 0;
     this.pendingNotes = []; // 尚未送進 Gemini 的現場備註；跨重連與重啟保留
     this.history = []; // { type: "segment"|"note", text }
+    this.duplicateGuard = new DuplicateReplyGuard({
+      // 暫扣的語音也算「已開口、回合未結束」：備註、GoAway 重連與 tool 回覆的判斷要和直接播放時一致。
+      onHold: () => { this.replied = true; this.turnHadAudio = true; this.responsePending = true; },
+      onReport: ({ kind, removed, chars }) => this.log(`重複回覆${removed ? "已移除" : "未移除"} kind=${kind} chars=${chars}`),
+    });
     bus.on("audio.drained", () => { this.playbackPending = false; this.flushNotes(); this.reconnectWhenIdle(); });
   }
   start(config) {
@@ -88,6 +94,7 @@ class GeminiLiveClient {
   }
   disconnect(notify = true) {
     clearTimeout(this.setupTimer);
+    this.duplicateGuard.reset();
     this.finishNote("interrupted");
     this.interactionStatus = "";
     this.turnHadTool = false;
@@ -143,6 +150,7 @@ class GeminiLiveClient {
   }
   stopKeepalive() { clearInterval(this.keepaliveTimer); this.keepaliveTimer = null; }
   resetSessionState() {
+    this.duplicateGuard.reset();
     this.interactionStatus = "";
     this.turnHadTool = false;
     this.emotionUsed = false;
@@ -207,6 +215,7 @@ class GeminiLiveClient {
   activityStart() {
     if (!this.isConnected() || this.inputActive) return false;
     this.inputActive = true;
+    this.duplicateGuard.reset(); // 按下就算使用者輸入，不等逐字稿
     this.replied = false;
     this.finishNote("interrupted");
     this.suppressAudio = this.responsePending;
@@ -227,6 +236,7 @@ class GeminiLiveClient {
   sendText(text) {
     if (!this.isConnected() || this.inputActive || !String(text).trim()) return false;
     this.send({ clientContent: { turns: [{ role: "user", parts: [{ text: String(text).trim() }] }], turnComplete: true } });
+    this.duplicateGuard.noteUserInput();
     this.suppressAudio = false;
     this.responsePending = true;
     this.replied = false;
@@ -252,6 +262,7 @@ class GeminiLiveClient {
   }
   // 現場喊停：這一輪剩下的語音與逐字稿丟棄，晚到的 tool 結果也不得讓模型接著講。
   stopSpeaking() {
+    this.duplicateGuard.reset();
     this.finishNote("interrupted");
     for (const note of this.pendingNotes) {
       if (note.id) this.bus.emit("gemini.note", { id: note.id, status: "cancelled" });
@@ -297,13 +308,20 @@ class GeminiLiveClient {
       if (socket === this.socket) this.handleMessage(socket, JSON.parse(text));
     } catch (error) { if (socket === this.socket) this.fail(error); }
   }
+  // log 記錄伺服器實際送來的內容；疑似重複的語音與逐字稿由 duplicateGuard 暫扣，確認後才交給 applyMessage。
   handleMessage(socket, message) {
     if (socket !== this.socket || this.stopped) return;
     const audioPart = !this.audioLogged && message.serverContent?.modelTurn?.parts?.find((part) => part.inlineData?.mimeType?.startsWith("audio/"));
     if (audioPart) this.audioLogged = true;
     const note = describeIncoming(message, audioPart ? audioPart.inlineData.mimeType : "");
     if (note) this.log(`← ${note}`);
+    const muted = Boolean(this.backupActive || this.inputActive || this.suppressAudio);
+    const messages = this.duplicateGuard.process(message, { muted });
     if (message.serverContent?.turnComplete) { this.turnSeq += 1; this.audioLogged = false; }
+    for (const item of messages) this.applyMessage(socket, item);
+  }
+  applyMessage(socket, message) {
+    if (socket !== this.socket || this.stopped) return;
     if (message.setupComplete) {
       clearTimeout(this.setupTimer);
       this.ready = true;

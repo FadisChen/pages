@@ -85,6 +85,12 @@ GEMINI_API_KEY=... node generate-backups.mjs
 - **幕後指令**：system prompt 要求 Luna 把語音／文字指令直接變成對來賓說的主持詞，不回答或確認指令。
 - **角色模型**：載入 Luna 的 32 張 WebP，支援 11 種表情。WebGL 負責頭部和呼吸動畫，Canvas 2D 備援保留表情及嘴型。
 - **Tool 回覆**：gemini-4-live 每收到一則非 `SILENT` 的 `toolResponse` 就會再講一輪，所以 tool 結果會等該輪 `turnComplete` 後一次回傳，已經講過話時帶 `scheduling: "SILENT"`（與 `response` 同層才有效）。
+- **重複回覆移除**（[`duplicate-reply.js`](./duplicate-reply.js)）：Gemini Live 偶爾會把同一段話講兩次，投影端與單機一律自動移除第二次，沒有開關。
+  - 比對輸出逐字稿：至少 12 字，且講到第一次的八成才算。多講一個回合時每 12 字容許差 1 字；同一回合內講兩遍必須一字不差，避免誤刪只差一個字的得獎名單。
+  - 疑似重複的語音先暫扣，內容一有分歧就立即放行，到回合結束仍相符才丟棄。
+  - 按下收音、送出文字或環節提示後的回覆不會和之前的比對，要求再講一次會照常播出。喊停、救場語音期間沒播出的內容，也不會拿來判定重複。
+  - 要 Luna 在**同一段回覆裡**把 12 字以上的同一句話連講數次（例如帶全場喊口號三次），會被當成重複只留第一次；請分次下指令，或在每次之間穿插不同的話。
+  - 移除時 console 會出現「重複回覆已移除」。僅以模擬訊息測試，尚未用真實 API 驗證。
 - **除錯 log**：DevTools console 以 `[luna` 過濾，可看到每條連線（`s`）、每輪（`t`）的送出與接收事件，不含 API key 與音訊。
 - 免費層 API key 的輸入輸出會被 Google 用來改進產品，且尾牙的人名與公司情境會送出；正式場建議使用付費層。
 
@@ -124,6 +130,7 @@ YearEndParty/
 ├── session-context.js     本地 session 環境資訊
 ├── transcript.js          本地逐字稿正規化
 ├── live-session.js       Gemini 回合、工具呼叫與重連
+├── duplicate-reply.js    重複回覆的比對、暫扣與移除
 ├── audio-player.js       PCM 播放排程與分析器
 ├── microphone.js         單機與手機共用的收音生命週期
 ├── pcm-capture.worklet.js 音訊執行緒上的取樣、PCM 與 PTT 起訖

@@ -99,6 +99,7 @@ flowchart LR
 | `microphone.js` | `start(onMessage)`、`begin()`、`end()`、`stop()`；封裝權限、收音設定、AudioContext 與生命週期 |
 | `pcm-capture.worklet.js` | 在音訊執行緒處理起訖與跨 block 取樣；每 20 ms 送一包，放開先 flush 不足一包的句尾 |
 | `live-session.js` | `start`、`disconnect`、`activityStart/End`、`sendAudio`、`sendText`；封裝 Gemini 回合、工具與重連 |
+| `duplicate-reply.js` | `process(message, { muted })`、`noteUserInput`、`reset`；在 `live-session.js` 套用訊息前暫扣並移除重複的回覆 |
 | `audio-player.js` | `enqueue`、`stop`、`ensureContext`、`getAnalyser`；封裝排程、清空與嘴型所需分析器 |
 | `host-config.js` | 共用模型與系統提示詞，避免單機、投影端人設定義漂移 |
 | `webrtc-link.js` | 共用房號、ICE 設定與訊息契約 |
