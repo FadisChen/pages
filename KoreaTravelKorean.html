@@ -1184,7 +1184,7 @@
     review: { title:'📕 錯題複習', desc:'專攻答錯過的句子，答對就從錯題本移除', kind:'quiz' }
   };
   var QUIZ_SUBTYPES = ['listen','read','zh2ko'];
-  var PINYIN_MODEL = 'gemini-3.5-flash-lite';
+  var PINYIN_MODEL = 'gemini-flash-lite-latest';
   var PINYIN_API_URL = 'https://generativelanguage.googleapis.com/v1beta/models/' + PINYIN_MODEL + ':generateContent';
   var pinyinReq = 0;      // bumps on every new request so stale responses are ignored
   var STORAGE_PINYIN_KEY = 'kt-pinyin-recent-v1';

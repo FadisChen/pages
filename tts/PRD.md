@@ -111,7 +111,7 @@
 
 - 顯示模型名稱、用途、免費層狀態、是否為 Preview。
 - 提供可編輯的 `Gemini model name` 欄位，供兩個魔術棒使用。
-- 預設值為 `gemini-3.5-flash-lite`。
+- 預設值為 `gemini-flash-lite-latest`。
 - 此欄位只控制魔術棒文字模型，不控制 TTS 模型。
 - 切換模型時，依模型能力更新可見設定。
 - 免費層模式下，僅顯示本 PRD 列出的兩個 Flash TTS 模型。
@@ -282,7 +282,7 @@ js/
 - 單人與雙人稿件的聲音配置正確。
 - 稿件魔術棒只更新左側稿件預覽，不會未經確認覆蓋原稿。
 - 導演指示魔術棒只更新右側導演指示，不會修改左側稿件。
-- 兩個魔術棒都使用設定頁的 Gemini model name，預設為 `gemini-3.5-flash-lite`。
+- 兩個魔術棒都使用設定頁的 Gemini model name，預設為 `gemini-flash-lite-latest`。
 - 在 320px、768px、1280px 寬度下沒有主要內容溢出。
 - API Key 不會出現在 URL、頁面文字或 IndexedDB；使用者儲存後會存在 Local Storage。
 - 429、401、500 與網路中斷時，使用者仍能保留原始稿件與設定。

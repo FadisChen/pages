@@ -1,5 +1,5 @@
 export const DEFAULT_TTS_MODEL = "gemini-3.1-flash-tts-preview";
-export const DEFAULT_OPTIMIZER_MODEL = "gemini-3.5-flash-lite";
+export const DEFAULT_OPTIMIZER_MODEL = "gemini-flash-lite-latest";
 export const DEFAULT_VOICE = "Kore";
 
 export const TTS_MODELS = {

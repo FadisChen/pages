@@ -2,7 +2,7 @@ import { createDefaultCharacters, defaultCharacter, VOICES } from './personas.js
 import { DEFAULT_LIVE_MODEL, DEFAULT_MEMORY_MODEL, normalizeModelName } from './models.js';
 import { normalizeStoryState } from './story.js';
 
-const LEGACY_DEFAULT_MEMORY_MODEL = 'gemini-3.5-flash-lite';
+const LEGACY_DEFAULT_MEMORY_MODEL = 'gemini-flash-lite-latest';
 const LEGACY_LIVE_MODEL = 'gemini-3.1-flash-live-preview';
 const SETTINGS_VERSION = 3;
 
