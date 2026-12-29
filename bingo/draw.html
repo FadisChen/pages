@@ -135,6 +135,9 @@
     let isDrawing = false;
     let toastTimer;
     let knownWinnerIds = null;
+    const drumSound = new Audio('assets/audio/drum.mp3');
+    // 鈸聲落在音檔 4.75 秒；從 1.1 秒前開始播，剛好在號碼揭曉時敲下
+    const DRUM_START = 3.65;
 
     const $ = function (selector) { return document.querySelector(selector); };
 
@@ -183,6 +186,11 @@
       } catch (error) {
         showToast('無法保存抽號狀態；目前只保留在頁面記憶體。');
       }
+    }
+
+    function playDrum() {
+      drumSound.currentTime = DRUM_START;
+      drumSound.play().catch(function () {});
     }
 
     function isValidGrid(grid) {
@@ -359,6 +367,7 @@
       if (!remaining.length) return;
 
       isDrawing = true;
+      playDrum();
       $('#stage').classList.add('is-rolling');
       render();
 
