@@ -58,7 +58,7 @@
       border-bottom: 1px solid var(--line);
     }
 
-    .brand, .back-link {
+    .brand {
       display: inline-flex;
       align-items: center;
       gap: 11px;
@@ -93,18 +93,48 @@
       letter-spacing: .1em;
     }
 
-    .back-link {
-      min-height: 37px;
-      padding: 0 12px;
-      border: 1px solid var(--ink);
-      background: rgba(255, 250, 240, .45);
-      font: 800 9px/1 var(--mono);
-      letter-spacing: .06em;
+    .top-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 12px;
     }
 
-    .back-link:hover {
+    .top-button {
+      display: inline-flex;
+      align-items: center;
+      min-height: 37px;
+      padding: 0 12px;
+      color: var(--ink);
+      border: 1px solid var(--ink);
+      background: rgba(255, 250, 240, .72);
+      box-shadow: 3px 3px 0 var(--ink);
+      font: 800 9px/1 var(--mono);
+      letter-spacing: .06em;
+      text-decoration: none;
+      cursor: pointer;
+      transition: .2s ease;
+    }
+
+    .top-button:hover {
       color: var(--paper);
       background: var(--ink);
+    }
+
+    .top-button.is-danger {
+      color: var(--vermilion);
+      border-color: var(--vermilion);
+      box-shadow: 3px 3px 0 var(--vermilion);
+    }
+
+    .top-button.is-danger:hover {
+      color: var(--paper);
+      background: var(--vermilion);
+    }
+
+    .top-button:disabled {
+      opacity: .45;
+      pointer-events: none;
     }
 
     .hero {
@@ -276,8 +306,7 @@
       font-size: 12px;
     }
 
-    .draw-button,
-    .reset-button {
+    .draw-button {
       min-width: 205px;
       min-height: 51px;
       border: 1px solid var(--gold);
@@ -298,18 +327,6 @@
       background: #716b61;
       border-color: #716b61;
       box-shadow: none;
-    }
-
-    .reset-button {
-      margin-top: 13px;
-      color: rgba(247, 240, 223, .82);
-      border-color: rgba(247, 240, 223, .3);
-      background: rgba(247, 240, 223, .07);
-    }
-
-    .reset-button:hover {
-      color: var(--paper);
-      background: rgba(247, 240, 223, .14);
     }
 
     .stage-foot {
@@ -668,7 +685,8 @@
       .brand-mark { width: 34px; height: 34px; font-size: 20px; box-shadow: 3px 3px 0 var(--ink); }
       .brand strong { font-size: 10px; }
       .brand small { font-size: 7px; }
-      .back-link { min-height: 33px; padding: 0 8px; font-size: 8px; }
+      .top-actions { display: grid; justify-items: end; gap: 8px; }
+      .top-button { min-height: 33px; padding: 0 8px; font-size: 8px; }
       .hero { display: block; padding: 43px 0 28px; }
       .live-badge { display: inline-block; margin-top: 18px; }
       h1 { font-size: clamp(48px, 15vw, 75px); }

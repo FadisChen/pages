@@ -41,7 +41,10 @@
       <div class="top-actions">
         <div class="event-chip">2026 T 部門尾牙</div>
         <div class="live-badge"><span class="signal"></span> CHECK-IN DESK</div>
-        <a class="draw-link" href="draw.html">進入抽號碼 ↗</a>
+        <button class="top-button" id="importButton" type="button">匯入名單</button>
+        <input id="namelistFile" type="file" accept=".txt,.csv,text/plain" hidden />
+        <button class="top-button is-danger" id="resetButton" type="button">重置全部領取狀態</button>
+        <a class="top-button is-primary" href="draw.html">進入抽號碼 ↗</a>
       </div>
     </header>
 
@@ -75,9 +78,6 @@
         <div id="qrContent">
           <div class="qr-empty"><div><strong>選一個卡號</strong>QR Code 會在這裡出現</div></div>
         </div>
-        <button class="reset-button" id="importButton" type="button">匯入名單</button>
-        <input id="namelistFile" type="file" accept=".txt,.csv,text/plain" hidden />
-        <button class="reset-button" id="resetButton" type="button">重置全部領取狀態</button>
       </aside>
     </section>
   </main>

@@ -106,28 +106,55 @@
 
     .top-actions {
       display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
       align-items: center;
-      gap: 9px;
+      gap: 12px;
     }
 
-    .draw-link {
+    .top-button {
       display: inline-flex;
       align-items: center;
       min-height: 36px;
       padding: 0 12px;
-      color: var(--paper);
-      background: var(--ink);
+      color: var(--ink);
+      background: rgba(255, 250, 240, .72);
       border: 1px solid var(--ink);
-      box-shadow: 3px 3px 0 var(--vermilion);
+      box-shadow: 3px 3px 0 var(--ink);
+      cursor: pointer;
       font: 800 9px/1 var(--mono);
       letter-spacing: .06em;
       text-decoration: none;
       transition: .2s ease;
     }
 
-    .draw-link:hover {
-      background: var(--vermilion);
+    .top-button:hover {
+      color: var(--paper);
+      background: var(--ink);
       transform: translate(2px, 2px);
+      box-shadow: 1px 1px 0 var(--ink);
+    }
+
+    .top-button.is-danger {
+      color: var(--vermilion);
+      border-color: var(--vermilion);
+      box-shadow: 3px 3px 0 var(--vermilion);
+    }
+
+    .top-button.is-danger:hover {
+      color: var(--paper);
+      background: var(--vermilion);
+      box-shadow: 1px 1px 0 var(--vermilion);
+    }
+
+    .top-button.is-primary {
+      color: var(--paper);
+      background: var(--ink);
+      box-shadow: 3px 3px 0 var(--vermilion);
+    }
+
+    .top-button.is-primary:hover {
+      background: var(--vermilion);
       box-shadow: 1px 1px 0 var(--ink);
     }
 
@@ -495,22 +522,6 @@
       color: var(--paper);
       background: var(--vermilion);
       font: 800 9px/1 var(--mono);
-    }
-
-    .reset-button {
-      width: 100%;
-      min-height: 43px;
-      margin-top: 24px;
-      color: var(--ink);
-      border: 1px solid var(--ink);
-      background: transparent;
-      font: 800 10px/1 var(--mono);
-      letter-spacing: .06em;
-    }
-
-    .reset-button:hover {
-      color: var(--paper);
-      background: var(--ink);
     }
 
     .qr-panel {
@@ -882,7 +893,7 @@
     @media (max-width: 700px) {
       .site-shell { width: min(100% - 24px, 620px); padding-top: 15px; }
       .topbar { align-items: flex-start; }
-      .top-actions { display: grid; justify-items: end; gap: 5px; }
+      .top-actions { display: grid; justify-items: end; gap: 8px; }
       .event-chip { display: none; }
       .brand-mark { width: 34px; height: 34px; font-size: 20px; box-shadow: 3px 3px 0 var(--ink); }
       .brand strong { font-size: 10px; }
