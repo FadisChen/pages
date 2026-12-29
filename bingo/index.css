@@ -334,7 +334,7 @@
       max-width: calc(100% - 10px);
       overflow: hidden;
       color: var(--jade);
-      font: 800 9px/1.1 var(--sans);
+      font: 800 12px/1.1 var(--sans);
       text-overflow: ellipsis;
       white-space: nowrap;
     }
